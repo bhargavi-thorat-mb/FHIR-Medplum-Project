@@ -1,118 +1,62 @@
-import { Request, Response } from "express";
-import { toHttpError } from "../../services/medplum.service";
+import { HTTP_STATUS } from "../../constants/http";
+import { asyncHandler } from "../../middleware/asyncHandler";
+import { sendSuccess } from "../../utils/response";
 import * as patientService from "./patient.service";
 import type { CreatePatientInput } from "./patient.types";
 
 /**
- * POST /patients - validates the body, builds a FHIR Patient, and creates it.
- * Responds 201 with the created resource, or 400 on validation failure.
+ * POST /patients - builds a FHIR Patient and creates it.
+ * Body validation runs in validateBody middleware on the route.
  */
-export const createPatient = async (req: Request, res: Response) => {
-  // Validate up front so invalid input never reaches Medplum
-  const errors = patientService.validateCreatePatientInput(req.body);
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors,
-    });
-  }
+export const createPatient = asyncHandler(async (req, res) => {
+  const patient = await patientService.createPatient(
+    req.body as CreatePatientInput
+  );
 
-  try {
-    const patient = await patientService.createPatient(
-      req.body as CreatePatientInput
-    );
-
-    return res.status(201).json({
-      success: true,
-      message: "Patient created successfully",
-      data: patient,
-    });
-  } catch (error) {
-    console.error("CREATE PATIENT ERROR:", error);
-
-    const { status, message } = toHttpError(error);
-    return res.status(status).json({
-      success: false,
-      message: "Failed to create patient",
-      error: message,
-    });
-  }
-};
+  return sendSuccess(
+    res,
+    HTTP_STATUS.CREATED,
+    "Patient created successfully",
+    patient
+  );
+}, "Failed to create patient");
 
 /**
  * GET /patients - searches Patients with optional name/birthdate filters
- * and _count/_offset pagination.
+ * and _count/_offset pagination. Query validation runs in validateQuery
+ * middleware on the route.
  *
  * The FHIR Bundle is deliberately NOT returned raw: `data` holds a plain
  * Patient array so it matches the shape of the other endpoints, with
  * `total` (all matches) and `count` (this page) alongside it.
  * Responds 200 with an empty array when nothing matches - never 404.
  */
-export const getAllPatients = async (req: Request, res: Response) => {
-  // Validate up front so bad params never reach Medplum
-  const errors = patientService.validatePatientSearchQuery(req.query);
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors,
-    });
-  }
+export const getAllPatients = asyncHandler(async (req, res) => {
+  const patients = await patientService.getAllPatients(req.query);
 
-  try {
-    const patients = await patientService.getAllPatients(req.query);
-
-    return res.status(200).json({
-      success: true,
-      message: "Patients retrieved successfully",
+  return sendSuccess(
+    res,
+    HTTP_STATUS.OK,
+    "Patients retrieved successfully",
+    patients,
+    {
       total: patients.bundle.total ?? patients.length, // all matches
       count: patients.length, // this page
-      data: patients, // already a plain array, not Bundle.entry
-    });
-  } catch (error) {
-    console.error("GET ALL PATIENTS ERROR:", error);
-
-    const { status, message } = toHttpError(error);
-    return res.status(status).json({
-      success: false,
-      message: "Failed to retrieve patients",
-      error: message,
-    });
-  }
-};
+    }
+  );
+}, "Failed to retrieve patients");
 
 /**
  * GET /patients/:id - reads a single Patient by its Medplum id.
- * Responds 200 with the resource, 400 on a blank id, or 404 when not found.
+ * The blank-id guard lives in requireIdParam middleware on the route.
  */
-export const getPatient = async (req: Request<{ id: string }>, res: Response) => {
-  const { id } = req.params;
+export const getPatient = asyncHandler<{ id: string }>(async (req, res) => {
+  const patient = await patientService.getPatientById(req.params.id);
 
-  if (!id || id.trim().length === 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors: ["id path parameter is required"],
-    });
-  }
-
-  try {
-    const patient = await patientService.getPatientById(id);
-
-    return res.status(200).json({
-      success: true,
-      message: "Patient retrieved successfully",
-      data: patient,
-    });
-  } catch (error) {
-    console.error("GET PATIENT ERROR:", error);
-
-    const { status, message } = toHttpError(error);
-    return res.status(status).json({
-      success: false,
-      message: "Failed to retrieve patient",
-      error: message,
-    });
-  }
-};
+  return sendSuccess(
+    res,
+    HTTP_STATUS.OK,
+    "Patient retrieved successfully",
+    patient
+  );
+}, "Failed to retrieve patient");

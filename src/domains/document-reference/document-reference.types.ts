@@ -1,45 +1,12 @@
 import type { DocumentReference } from "@medplum/fhirtypes";
+import type { DocumentTypeKey } from "../../constants/mappings";
 
 // DocumentReference.status is required in FHIR, so the union is used directly
 export type DocumentReferenceStatus = DocumentReference["status"];
 
-// LOINC - the standard code system for DocumentReference.type
-export const LOINC_SYSTEM = "http://loinc.org";
-
-/**
- * Friendly document type names accepted from clients.
- * Clients never send raw FHIR CodeableConcepts - the service maps these
- * to the correct LOINC code/display pair.
- */
-export type DocumentTypeKey =
-  | "progress-note"
-  | "discharge-summary"
-  | "consult-note"
-  | "history-and-physical"
-  | "lab-report"
-  | "imaging-report"
-  | "procedure-note"
-  | "referral-note"
-  | "episode-summary";
-
-/** friendly name -> LOINC code + official display */
-export const DOCUMENT_TYPE_MAP: Record<
-  DocumentTypeKey,
-  { code: string; display: string }
-> = {
-  "progress-note": { code: "11506-3", display: "Progress note" },
-  "discharge-summary": { code: "18842-5", display: "Discharge summary" },
-  "consult-note": { code: "11488-4", display: "Consultation note" },
-  "history-and-physical": {
-    code: "34117-2",
-    display: "History and physical note",
-  },
-  "lab-report": { code: "11502-2", display: "Laboratory report" },
-  "imaging-report": { code: "18748-4", display: "Diagnostic imaging study" },
-  "procedure-note": { code: "28570-0", display: "Procedure note" },
-  "referral-note": { code: "57133-1", display: "Referral note" },
-  "episode-summary": { code: "34133-9", display: "Summary of episode note" },
-};
+// The type mapping and its key union live in constants/mappings.ts;
+// re-exported so the domain's public surface is unchanged.
+export type { DocumentTypeKey } from "../../constants/mappings";
 
 /**
  * Request body for POST /document-references.

@@ -4,12 +4,6 @@ import type { Practitioner } from "@medplum/fhirtypes";
 // (identical to Patient's - confirmed against fhirtypes)
 export type PractitionerGender = NonNullable<Practitioner["gender"]>;
 
-// Canonical US NPI identifier system. Not exported by @medplum/core, so inlined.
-export const NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
-
-// NUCC provider taxonomy, the standard code system for practitioner specialties
-export const NUCC_SYSTEM = "http://nucc.org/provider-taxonomy";
-
 /**
  * Address details accepted from the client.
  * Flat shape that maps onto a single FHIR Address entry.

@@ -4,12 +4,14 @@ import type { WithId } from "@medplum/core";
 import type { Encounter, Period } from "@medplum/fhirtypes";
 import * as medplumService from "../../services/medplum.service";
 import { isFhirDateTime, isNonEmptyString } from "../../utils/validation";
+import { ACT_CODE_SYSTEM } from "../../constants/fhir-systems";
 import {
-  ACT_CODE_SYSTEM,
   ENCOUNTER_CLASS_MAP,
-  type CreateEncounterInput,
   type EncounterClassKey,
-  type EncounterStatus,
+} from "../../constants/mappings";
+import type {
+  CreateEncounterInput,
+  EncounterStatus,
 } from "./encounter.types";
 
 // FHIR R4 encounter-status value set

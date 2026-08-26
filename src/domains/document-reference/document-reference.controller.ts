@@ -1,158 +1,83 @@
-import { Request, Response } from "express";
-import { toHttpError } from "../../services/medplum.service";
+import { HTTP_STATUS } from "../../constants/http";
+import { asyncHandler } from "../../middleware/asyncHandler";
+import { sendSuccess } from "../../utils/response";
 import * as documentReferenceService from "./document-reference.service";
 import type { CreateDocumentReferenceInput } from "./document-reference.types";
 
 /**
  * POST /document-references - uploads the base64 file as a Binary, then
  * creates a DocumentReference pointing at it.
- * Responds 201 with the created resource plus the linked Binary id,
- * or 400 on validation failure.
+ * Body validation runs in validateBody middleware on the route.
  */
-export const createDocumentReference = async (req: Request, res: Response) => {
-  // Validate up front so invalid input never reaches Medplum
-  const errors =
-    documentReferenceService.validateCreateDocumentReferenceInput(req.body);
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors,
-    });
-  }
+export const createDocumentReference = asyncHandler(async (req, res) => {
+  const { documentReference, binaryId } =
+    await documentReferenceService.createDocumentReference(
+      req.body as CreateDocumentReferenceInput
+    );
 
-  try {
-    const { documentReference, binaryId } =
-      await documentReferenceService.createDocumentReference(
-        req.body as CreateDocumentReferenceInput
-      );
-
-    return res.status(201).json({
-      success: true,
-      message: "Document reference created successfully",
-      binaryId, // surfaced separately for convenience
-      data: documentReference,
-    });
-  } catch (error) {
-    console.error("CREATE DOCUMENT REFERENCE ERROR:", error);
-
-    const { status, message } = toHttpError(error);
-    return res.status(status).json({
-      success: false,
-      message: "Failed to create document reference",
-      error: message,
-    });
-  }
-};
+  return sendSuccess(
+    res,
+    HTTP_STATUS.CREATED,
+    "Document reference created successfully",
+    documentReference,
+    { binaryId } // surfaced separately for convenience
+  );
+}, "Failed to create document reference");
 
 /**
  * GET /document-references - searches by encounter and/or patient, with
- * _count/_offset pagination.
+ * _count/_offset pagination. Query validation runs in validateQuery
+ * middleware on the route.
  *
  * Same envelope as the other list endpoints: `data` holds a plain array,
  * with `total` (all matches) and `count` (this page) alongside it.
  * Responds 200 with an empty array when nothing matches - never 404.
  */
-export const getAllDocumentReferences = async (
-  req: Request,
-  res: Response
-) => {
-  // Validate up front so bad params never reach Medplum
-  const errors =
-    documentReferenceService.validateDocumentReferenceSearchQuery(req.query);
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors,
-    });
-  }
+export const getAllDocumentReferences = asyncHandler(async (req, res) => {
+  const documents = await documentReferenceService.getAllDocumentReferences(
+    req.query
+  );
 
-  try {
-    const documents = await documentReferenceService.getAllDocumentReferences(
-      req.query
-    );
-
-    return res.status(200).json({
-      success: true,
-      message: "Document references retrieved successfully",
+  return sendSuccess(
+    res,
+    HTTP_STATUS.OK,
+    "Document references retrieved successfully",
+    documents,
+    {
       total: documents.bundle.total ?? documents.length, // all matches
       count: documents.length, // this page
-      data: documents, // already a plain array, not Bundle.entry
-    });
-  } catch (error) {
-    console.error("GET ALL DOCUMENT REFERENCES ERROR:", error);
-
-    const { status, message } = toHttpError(error);
-    return res.status(status).json({
-      success: false,
-      message: "Failed to retrieve document references",
-      error: message,
-    });
-  }
-};
+    }
+  );
+}, "Failed to retrieve document references");
 
 /**
  * GET /document-references/:id - reads a single DocumentReference by id.
- * Responds 200 with the resource, 400 on a blank id, or 404 when not found.
+ * The blank-id guard lives in requireIdParam middleware on the route.
  */
-export const getDocumentReference = async (
-  req: Request<{ id: string }>,
-  res: Response
-) => {
-  const { id } = req.params;
-
-  if (!id || id.trim().length === 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors: ["id path parameter is required"],
-    });
-  }
-
-  try {
+export const getDocumentReference = asyncHandler<{ id: string }>(
+  async (req, res) => {
     const documentReference =
-      await documentReferenceService.getDocumentReferenceById(id);
+      await documentReferenceService.getDocumentReferenceById(req.params.id);
 
-    return res.status(200).json({
-      success: true,
-      message: "Document reference retrieved successfully",
-      data: documentReference,
-    });
-  } catch (error) {
-    console.error("GET DOCUMENT REFERENCE ERROR:", error);
-
-    const { status, message } = toHttpError(error);
-    return res.status(status).json({
-      success: false,
-      message: "Failed to retrieve document reference",
-      error: message,
-    });
-  }
-};
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Document reference retrieved successfully",
+      documentReference
+    );
+  },
+  "Failed to retrieve document reference"
+);
 
 /**
  * GET /document-references/:id/download - resolves the Binary behind the
  * document and returns the raw file bytes with the recorded Content-Type.
  * Unlike the other handlers this responds with the file itself, not JSON.
  */
-export const downloadDocumentFile = async (
-  req: Request<{ id: string }>,
-  res: Response
-) => {
-  const { id } = req.params;
-
-  if (!id || id.trim().length === 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors: ["id path parameter is required"],
-    });
-  }
-
-  try {
+export const downloadDocumentFile = asyncHandler<{ id: string }>(
+  async (req, res) => {
     const { buffer, contentType, filename } =
-      await documentReferenceService.downloadDocumentFile(id);
+      await documentReferenceService.downloadDocumentFile(req.params.id);
 
     res.setHeader("Content-Type", contentType);
     res.setHeader("Content-Length", buffer.length);
@@ -161,15 +86,7 @@ export const downloadDocumentFile = async (
       `attachment; filename="${encodeURIComponent(filename)}"`
     );
 
-    return res.status(200).send(buffer);
-  } catch (error) {
-    console.error("DOWNLOAD DOCUMENT ERROR:", error);
-
-    const { status, message } = toHttpError(error);
-    return res.status(status).json({
-      success: false,
-      message: "Failed to download document",
-      error: message,
-    });
-  }
-};
+    return res.status(HTTP_STATUS.OK).send(buffer);
+  },
+  "Failed to download document"
+);

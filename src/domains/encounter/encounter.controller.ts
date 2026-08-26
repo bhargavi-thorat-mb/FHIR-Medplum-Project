@@ -1,81 +1,38 @@
-import { Request, Response } from "express";
-import { toHttpError } from "../../services/medplum.service";
+import { HTTP_STATUS } from "../../constants/http";
+import { asyncHandler } from "../../middleware/asyncHandler";
+import { sendSuccess } from "../../utils/response";
 import * as encounterService from "./encounter.service";
 import type { CreateEncounterInput } from "./encounter.types";
 
 /**
- * POST /encounters - validates the body, builds a FHIR Encounter with
- * Patient/Practitioner references, and creates it.
- * Responds 201 with the created resource, or 400 on validation failure.
- * Unresolvable references surface as Medplum's own error via toHttpError.
+ * POST /encounters - builds a FHIR Encounter with Patient/Practitioner
+ * references and creates it. Body validation runs in validateBody middleware
+ * on the route. Unresolvable references surface via toHttpError.
  */
-export const createEncounter = async (req: Request, res: Response) => {
-  // Validate up front so invalid input never reaches Medplum
-  const errors = encounterService.validateCreateEncounterInput(req.body);
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors,
-    });
-  }
+export const createEncounter = asyncHandler(async (req, res) => {
+  const encounter = await encounterService.createEncounter(
+    req.body as CreateEncounterInput
+  );
 
-  try {
-    const encounter = await encounterService.createEncounter(
-      req.body as CreateEncounterInput
-    );
-
-    return res.status(201).json({
-      success: true,
-      message: "Encounter created successfully",
-      data: encounter,
-    });
-  } catch (error) {
-    console.error("CREATE ENCOUNTER ERROR:", error);
-
-    const { status, message } = toHttpError(error);
-    return res.status(status).json({
-      success: false,
-      message: "Failed to create encounter",
-      error: message,
-    });
-  }
-};
+  return sendSuccess(
+    res,
+    HTTP_STATUS.CREATED,
+    "Encounter created successfully",
+    encounter
+  );
+}, "Failed to create encounter");
 
 /**
  * GET /encounters/:id - reads a single Encounter by its Medplum id.
- * Responds 200 with the resource, 400 on a blank id, or 404 when not found.
+ * The blank-id guard lives in requireIdParam middleware on the route.
  */
-export const getEncounter = async (
-  req: Request<{ id: string }>,
-  res: Response
-) => {
-  const { id } = req.params;
+export const getEncounter = asyncHandler<{ id: string }>(async (req, res) => {
+  const encounter = await encounterService.getEncounterById(req.params.id);
 
-  if (!id || id.trim().length === 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors: ["id path parameter is required"],
-    });
-  }
-
-  try {
-    const encounter = await encounterService.getEncounterById(id);
-
-    return res.status(200).json({
-      success: true,
-      message: "Encounter retrieved successfully",
-      data: encounter,
-    });
-  } catch (error) {
-    console.error("GET ENCOUNTER ERROR:", error);
-
-    const { status, message } = toHttpError(error);
-    return res.status(status).json({
-      success: false,
-      message: "Failed to retrieve encounter",
-      error: message,
-    });
-  }
-};
+  return sendSuccess(
+    res,
+    HTTP_STATUS.OK,
+    "Encounter retrieved successfully",
+    encounter
+  );
+}, "Failed to retrieve encounter");

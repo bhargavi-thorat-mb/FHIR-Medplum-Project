@@ -18,13 +18,12 @@ import {
   today,
   validatePaginationParams,
 } from "../../utils/validation";
-import {
-  NPI_SYSTEM,
-  NUCC_SYSTEM,
-  type CreatePractitionerInput,
-  type PractitionerGender,
-  type PractitionerQualificationInput,
-  type PractitionerSearchQuery,
+import { NPI_SYSTEM, NUCC_SYSTEM } from "../../constants/fhir-systems";
+import type {
+  CreatePractitionerInput,
+  PractitionerGender,
+  PractitionerQualificationInput,
+  PractitionerSearchQuery,
 } from "./practitioner.types";
 
 // FHIR R4 administrative-gender value set (identical to Patient's)

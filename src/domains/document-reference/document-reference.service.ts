@@ -9,12 +9,14 @@ import {
   readSingleParam,
   validatePaginationParams,
 } from "../../utils/validation";
+import { LOINC_SYSTEM } from "../../constants/fhir-systems";
 import {
   DOCUMENT_TYPE_MAP,
-  LOINC_SYSTEM,
-  type CreateDocumentReferenceInput,
-  type DocumentReferenceSearchQuery,
   type DocumentTypeKey,
+} from "../../constants/mappings";
+import type {
+  CreateDocumentReferenceInput,
+  DocumentReferenceSearchQuery,
 } from "./document-reference.types";
 
 // Friendly type names we accept, derived from the map so the two can't drift
