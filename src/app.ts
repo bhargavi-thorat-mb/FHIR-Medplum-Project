@@ -8,6 +8,7 @@ import practitionerRoutes from "./domains/practitioner/practitioner.routes";
 import { apiKeyAuth } from "./middleware/apiKeyAuth";
 import { authRateLimit } from "./middleware/authRateLimit";
 import { errorHandler } from "./middleware/errorHandler";
+import { globalRateLimit } from "./middleware/globalRateLimit";
 
 const app = express();
 
@@ -21,10 +22,12 @@ app.get("/", (req, res) => {
   res.send("Server Running");
 });
 
-// Ahead of apiKeyAuth so it observes the 401 that apiKeyAuth writes.
-app.use(authRateLimit);
+// The outermost, broadest cap - registered first so flooding traffic is
+// rejected as early and cheaply as possible, before any auth-specific work.
+app.use(globalRateLimit);
 
-app.use(apiKeyAuth);
+// Ahead of apiKeyAuth so it observes the 401 that apiKeyAuth writes.
+app.use(authRateLimit, apiKeyAuth);
 
 // Every domain router sits behind the API key.
 app.use("/patients",  patientRoutes);
