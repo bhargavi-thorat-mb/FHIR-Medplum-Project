@@ -2,7 +2,8 @@
 // WebSocket polyfill in medplum.service.ts
 import type { WithId } from "@medplum/core";
 import type { Encounter, Period } from "@medplum/fhirtypes";
-import * as medplumService from "../../services/medplum.service";
+import { Service } from "typedi";
+import { MedplumService } from "../../services/medplum.service";
 import { isFhirDateTime, isNonEmptyString } from "../../utils/validation";
 import { ACT_CODE_SYSTEM } from "../../constants/fhir-systems";
 import {
@@ -143,23 +144,37 @@ export const buildEncounterResource = (
 };
 
 /**
- * Builds and creates an Encounter in Medplum.
- * @param input - A validated create-encounter body.
- * @returns The created Encounter, including its Medplum-assigned id.
+ * Encounter orchestration: validate-and-build above, Medplum calls in here.
+ *
+ * Only the two methods that reach Medplum live on the class - the validator
+ * and builder above stay plain functions because they are pure, need no
+ * collaborators, and are imported directly by the routes and by tests.
  */
-export const createEncounter = async (
-  input: CreateEncounterInput
-): Promise<WithId<Encounter>> => {
-  return await medplumService.createEncounter(buildEncounterResource(input));
-};
+@Service()
+export class EncounterService {
+  constructor(private readonly medplumService: MedplumService) {}
 
-/**
- * Retrieves an Encounter by its Medplum id.
- * @param id - The Medplum-assigned Encounter id.
- * @returns The matching Encounter resource.
- */
-export const getEncounterById = async (
-  id: string
-): Promise<WithId<Encounter>> => {
-  return await medplumService.getEncounter(id);
-};
+  /**
+   * Builds and creates an Encounter in Medplum.
+   * @param input - A validated create-encounter body.
+   * @returns The created Encounter, including its Medplum-assigned id.
+   * @throws OperationOutcomeError when the Patient or Practitioner reference
+   * does not resolve - validateCreateEncounterInput only checks id shape.
+   */
+  async createEncounter(
+    input: CreateEncounterInput
+  ): Promise<WithId<Encounter>> {
+    return await this.medplumService.createEncounter(
+      buildEncounterResource(input)
+    );
+  }
+
+  /**
+   * Retrieves an Encounter by its Medplum id.
+   * @param id - The Medplum-assigned Encounter id.
+   * @returns The matching Encounter resource.
+   */
+  async getEncounterById(id: string): Promise<WithId<Encounter>> {
+    return await this.medplumService.getEncounter(id);
+  }
+}

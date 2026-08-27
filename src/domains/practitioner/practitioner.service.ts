@@ -8,7 +8,8 @@ import type {
   Practitioner,
   PractitionerQualification,
 } from "@medplum/fhirtypes";
-import * as medplumService from "../../services/medplum.service";
+import { Service } from "typedi";
+import { MedplumService } from "../../services/medplum.service";
 import {
   ISO_DATE,
   applyPaginationParams,
@@ -205,30 +206,6 @@ export const buildPractitionerResource = (
 };
 
 /**
- * Builds and creates a Practitioner in Medplum.
- * @param input - A validated create-practitioner body.
- * @returns The created Practitioner, including its Medplum-assigned id.
- */
-export const createPractitioner = async (
-  input: CreatePractitionerInput
-): Promise<WithId<Practitioner>> => {
-  return await medplumService.createPractitioner(
-    buildPractitionerResource(input)
-  );
-};
-
-/**
- * Retrieves a Practitioner by its Medplum id.
- * @param id - The Medplum-assigned Practitioner id.
- * @returns The matching Practitioner resource.
- */
-export const getPractitionerById = async (
-  id: string
-): Promise<WithId<Practitioner>> => {
-  return await medplumService.getPractitioner(id);
-};
-
-/**
  * Validates the raw GET /practitioners query string before any Medplum call.
  * @param query - req.query, whose values may be strings, arrays, or undefined.
  * @returns Human-readable error messages; empty array means valid.
@@ -289,12 +266,46 @@ export const buildPractitionerSearchQuery = (
 };
 
 /**
- * Searches Practitioners, applying validation-safe defaults.
- * @param query - The raw req.query object.
- * @returns The page of matching Practitioners, with the raw Bundle on `.bundle`.
+ * Practitioner orchestration: validate-and-build above, Medplum calls in here.
+ *
+ * Only the three methods that reach Medplum live on the class - the builders
+ * and validators above stay plain functions because they are pure, need no
+ * collaborators, and are imported directly by the routes and by tests.
  */
-export const getAllPractitioners = async (query: unknown) => {
-  return await medplumService.searchPractitioners(
-    buildPractitionerSearchQuery(query)
-  );
-};
+@Service()
+export class PractitionerService {
+  constructor(private readonly medplumService: MedplumService) {}
+
+  /**
+   * Builds and creates a Practitioner in Medplum.
+   * @param input - A validated create-practitioner body.
+   * @returns The created Practitioner, including its Medplum-assigned id.
+   */
+  async createPractitioner(
+    input: CreatePractitionerInput
+  ): Promise<WithId<Practitioner>> {
+    return await this.medplumService.createPractitioner(
+      buildPractitionerResource(input)
+    );
+  }
+
+  /**
+   * Retrieves a Practitioner by its Medplum id.
+   * @param id - The Medplum-assigned Practitioner id.
+   * @returns The matching Practitioner resource.
+   */
+  async getPractitionerById(id: string): Promise<WithId<Practitioner>> {
+    return await this.medplumService.getPractitioner(id);
+  }
+
+  /**
+   * Searches Practitioners, applying validation-safe defaults.
+   * @param query - The raw req.query object.
+   * @returns The page of matching Practitioners, with the raw Bundle on `.bundle`.
+   */
+  async getAllPractitioners(query: unknown) {
+    return await this.medplumService.searchPractitioners(
+      buildPractitionerSearchQuery(query)
+    );
+  }
+}

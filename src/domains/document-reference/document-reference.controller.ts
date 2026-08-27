@@ -1,63 +1,95 @@
+import type { Request, Response } from "express";
+import { Service } from "typedi";
 import { HTTP_STATUS } from "../../constants/http";
-import { asyncHandler } from "../../middleware/asyncHandler";
 import { sendSuccess } from "../../utils/response";
-import * as documentReferenceService from "./document-reference.service";
+import { DocumentReferenceService } from "./document-reference.service";
 import type { CreateDocumentReferenceInput } from "./document-reference.types";
 
 /**
- * POST /document-references - uploads the base64 file as a Binary, then
- * creates a DocumentReference pointing at it.
- * Body validation runs in validateBody middleware on the route.
- */
-export const createDocumentReference = asyncHandler(async (req, res) => {
-  const { documentReference, binaryId } =
-    await documentReferenceService.createDocumentReference(
-      req.body as CreateDocumentReferenceInput
-    );
-
-  return sendSuccess(
-    res,
-    HTTP_STATUS.CREATED,
-    "Document reference created successfully",
-    documentReference,
-    { binaryId } // surfaced separately for convenience
-  );
-}, "Failed to create document reference");
-
-/**
- * GET /document-references - searches by encounter and/or patient, with
- * _count/_offset pagination. Query validation runs in validateQuery
- * middleware on the route.
+ * HTTP layer for /document-references - unwraps the request, delegates, sends
+ * the envelope. Except for downloadDocumentFile, which sends the file itself.
  *
- * Same envelope as the other list endpoints: `data` holds a plain array,
- * with `total` (all matches) and `count` (this page) alongside it.
- * Responds 200 with an empty array when nothing matches - never 404.
+ * Every handler is an arrow-function class property rather than a method, and
+ * that is load-bearing: routes pass these to Express as bare references
+ * (asyncHandler(documentReferenceController.createDocumentReference, ...)),
+ * which detaches them from the instance. A regular method would arrive with
+ * `this` undefined and blow up on the first this.documentReferenceService
+ * access. Arrow properties are bound to the instance at construction, so they
+ * survive being passed around.
+ *
+ * asyncHandler is deliberately not applied here - it wraps each handler at the
+ * route registration point instead, keeping the failure message next to the
+ * route it describes.
  */
-export const getAllDocumentReferences = asyncHandler(async (req, res) => {
-  const documents = await documentReferenceService.getAllDocumentReferences(
-    req.query
-  );
+@Service()
+export class DocumentReferenceController {
+  constructor(
+    private readonly documentReferenceService: DocumentReferenceService
+  ) {}
 
-  return sendSuccess(
-    res,
-    HTTP_STATUS.OK,
-    "Document references retrieved successfully",
-    documents,
-    {
-      total: documents.bundle.total ?? documents.length, // all matches
-      count: documents.length, // this page
-    }
-  );
-}, "Failed to retrieve document references");
+  /**
+   * POST /document-references - uploads the base64 file as a Binary, then
+   * creates a DocumentReference pointing at it.
+   * Body validation runs in validateBody middleware on the route.
+   */
+  createDocumentReference = async (
+    req: Request,
+    res: Response
+  ): Promise<Response> => {
+    const { documentReference, binaryId } =
+      await this.documentReferenceService.createDocumentReference(
+        req.body as CreateDocumentReferenceInput
+      );
 
-/**
- * GET /document-references/:id - reads a single DocumentReference by id.
- * The blank-id guard lives in requireIdParam middleware on the route.
- */
-export const getDocumentReference = asyncHandler<{ id: string }>(
-  async (req, res) => {
+    return sendSuccess(
+      res,
+      HTTP_STATUS.CREATED,
+      "Document reference created successfully",
+      documentReference,
+      { binaryId } // surfaced separately for convenience
+    );
+  };
+
+  /**
+   * GET /document-references - searches by encounter and/or patient, with
+   * _count/_offset pagination. Query validation runs in validateQuery
+   * middleware on the route.
+   *
+   * Same envelope as the other list endpoints: `data` holds a plain array,
+   * with `total` (all matches) and `count` (this page) alongside it.
+   * Responds 200 with an empty array when nothing matches - never 404.
+   */
+  getAllDocumentReferences = async (
+    req: Request,
+    res: Response
+  ): Promise<Response> => {
+    const documents =
+      await this.documentReferenceService.getAllDocumentReferences(req.query);
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Document references retrieved successfully",
+      documents,
+      {
+        total: documents.bundle.total ?? documents.length, // all matches
+        count: documents.length, // this page
+      }
+    );
+  };
+
+  /**
+   * GET /document-references/:id - reads a single DocumentReference by id.
+   * The blank-id guard lives in requireIdParam middleware on the route.
+   */
+  getDocumentReference = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
     const documentReference =
-      await documentReferenceService.getDocumentReferenceById(req.params.id);
+      await this.documentReferenceService.getDocumentReferenceById(
+        req.params.id
+      );
 
     return sendSuccess(
       res,
@@ -65,19 +97,19 @@ export const getDocumentReference = asyncHandler<{ id: string }>(
       "Document reference retrieved successfully",
       documentReference
     );
-  },
-  "Failed to retrieve document reference"
-);
+  };
 
-/**
- * GET /document-references/:id/download - resolves the Binary behind the
- * document and returns the raw file bytes with the recorded Content-Type.
- * Unlike the other handlers this responds with the file itself, not JSON.
- */
-export const downloadDocumentFile = asyncHandler<{ id: string }>(
-  async (req, res) => {
+  /**
+   * GET /document-references/:id/download - resolves the Binary behind the
+   * document and returns the raw file bytes with the recorded Content-Type.
+   * Unlike the other handlers this responds with the file itself, not JSON.
+   */
+  downloadDocumentFile = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
     const { buffer, contentType, filename } =
-      await documentReferenceService.downloadDocumentFile(req.params.id);
+      await this.documentReferenceService.downloadDocumentFile(req.params.id);
 
     res.setHeader("Content-Type", contentType);
     res.setHeader("Content-Length", buffer.length);
@@ -87,6 +119,5 @@ export const downloadDocumentFile = asyncHandler<{ id: string }>(
     );
 
     return res.status(HTTP_STATUS.OK).send(buffer);
-  },
-  "Failed to download document"
-);
+  };
+}

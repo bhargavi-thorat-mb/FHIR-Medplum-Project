@@ -2,7 +2,8 @@
 // WebSocket polyfill in medplum.service.ts
 import type { WithId } from "@medplum/core";
 import type { Address, ContactPoint, Patient } from "@medplum/fhirtypes";
-import * as medplumService from "../../services/medplum.service";
+import { Service } from "typedi";
+import { MedplumService } from "../../services/medplum.service";
 import {
   ISO_DATE,
   SEARCH_DATE,
@@ -118,28 +119,6 @@ export const buildPatientResource = (input: CreatePatientInput): Patient => {
 };
 
 /**
- * Builds and creates a Patient in Medplum.
- * @param input - A validated create-patient body.
- * @returns The created Patient, including its Medplum-assigned id.
- */
-export const createPatient = async (
-  input: CreatePatientInput
-): Promise<WithId<Patient>> => {
-  return await medplumService.createPatient(buildPatientResource(input));
-};
-
-/**
- * Retrieves a Patient by its Medplum id.
- * @param id - The Medplum-assigned Patient id.
- * @returns The matching Patient resource.
- */
-export const getPatientById = async (
-  id: string
-): Promise<WithId<Patient>> => {
-  return await medplumService.getPatient(id);
-};
-
-/**
  * Validates the raw GET /patients query string before any Medplum call.
  * @param query - req.query, whose values may be strings, arrays, or undefined.
  * @returns Human-readable error messages; empty array means valid.
@@ -205,10 +184,42 @@ export const buildPatientSearchQuery = (query: unknown): PatientSearchQuery => {
 };
 
 /**
- * Searches Patients, applying validation-safe defaults.
- * @param query - The raw req.query object.
- * @returns The page of matching Patients, with the raw Bundle on `.bundle`.
+ * Patient orchestration: validate-and-build above, Medplum calls in here.
+ *
+ * Only the three methods that reach Medplum live on the class - the builders
+ * and validators above stay plain functions because they are pure, need no
+ * collaborators, and are imported directly by the routes and by tests.
  */
-export const getAllPatients = async (query: unknown) => {
-  return await medplumService.searchPatients(buildPatientSearchQuery(query));
-};
+@Service()
+export class PatientService {
+  constructor(private readonly medplumService: MedplumService) {}
+
+  /**
+   * Builds and creates a Patient in Medplum.
+   * @param input - A validated create-patient body.
+   * @returns The created Patient, including its Medplum-assigned id.
+   */
+  async createPatient(input: CreatePatientInput): Promise<WithId<Patient>> {
+    return await this.medplumService.createPatient(buildPatientResource(input));
+  }
+
+  /**
+   * Retrieves a Patient by its Medplum id.
+   * @param id - The Medplum-assigned Patient id.
+   * @returns The matching Patient resource.
+   */
+  async getPatientById(id: string): Promise<WithId<Patient>> {
+    return await this.medplumService.getPatient(id);
+  }
+
+  /**
+   * Searches Patients, applying validation-safe defaults.
+   * @param query - The raw req.query object.
+   * @returns The page of matching Patients, with the raw Bundle on `.bundle`.
+   */
+  async getAllPatients(query: unknown) {
+    return await this.medplumService.searchPatients(
+      buildPatientSearchQuery(query)
+    );
+  }
+}

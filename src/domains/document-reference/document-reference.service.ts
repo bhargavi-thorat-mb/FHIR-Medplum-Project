@@ -2,7 +2,8 @@
 // WebSocket polyfill in medplum.service.ts
 import type { WithId } from "@medplum/core";
 import type { Attachment, DocumentReference } from "@medplum/fhirtypes";
-import * as medplumService from "../../services/medplum.service";
+import { Service } from "typedi";
+import { MedplumService } from "../../services/medplum.service";
 import {
   applyPaginationParams,
   isNonEmptyString,
@@ -152,47 +153,6 @@ export const buildDocumentReferenceResource = (
 };
 
 /**
- * Uploads the file as a Binary, then creates the DocumentReference that
- * points at it. Two Medplum calls - the Binary must exist first so its id
- * can be embedded in the attachment url.
- * @param input - A validated create-document-reference body.
- * @returns The created DocumentReference plus the linked Binary id.
- */
-export const createDocumentReference = async (
-  input: CreateDocumentReferenceInput
-): Promise<{
-  documentReference: WithId<DocumentReference>;
-  binaryId: string;
-}> => {
-  const fileBuffer = decodeFile(input);
-
-  // Step 1 - upload the raw bytes
-  const binary = await medplumService.createBinary(
-    fileBuffer,
-    input.contentType.trim(),
-    input.title.trim()
-  );
-
-  // Step 2 - create the DocumentReference referencing that Binary
-  const documentReference = await medplumService.createDocumentReference(
-    buildDocumentReferenceResource(input, binary.id, fileBuffer.length)
-  );
-
-  return { documentReference, binaryId: binary.id };
-};
-
-/**
- * Retrieves a DocumentReference by its Medplum id.
- * @param id - The Medplum-assigned DocumentReference id.
- * @returns The matching DocumentReference resource.
- */
-export const getDocumentReferenceById = async (
-  id: string
-): Promise<WithId<DocumentReference>> => {
-  return await medplumService.getDocumentReference(id);
-};
-
-/**
  * Validates the raw GET /document-references query string.
  * @param query - req.query, whose values may be strings, arrays, or undefined.
  * @returns Human-readable error messages; empty array means valid.
@@ -257,17 +217,6 @@ export const buildDocumentReferenceSearchQuery = (
 };
 
 /**
- * Searches DocumentReferences, applying validation-safe defaults.
- * @param query - The raw req.query object.
- * @returns The page of matches, with the raw Bundle on `.bundle`.
- */
-export const getAllDocumentReferences = async (query: unknown) => {
-  return await medplumService.searchDocumentReferences(
-    buildDocumentReferenceSearchQuery(query)
-  );
-};
-
-/**
  * Resolves a stored attachment url to a stable "Binary/{id}" reference.
  *
  * Medplum rewrites the url we submit into a presigned storage link that
@@ -289,31 +238,97 @@ export const toBinaryReference = (url: string): string => {
 };
 
 /**
- * Resolves a DocumentReference's first attachment and downloads its bytes.
- * @param id - The DocumentReference id.
- * @returns The file bytes, MIME type, and filename for the HTTP response.
- * @throws Error when the document has no downloadable attachment url.
+ * DocumentReference orchestration: validate-and-build above, Medplum calls
+ * in here.
+ *
+ * Only the four methods that reach Medplum live on the class - the builders,
+ * validators, decodeFile and toBinaryReference above stay plain functions
+ * because they are pure, need no collaborators, and are imported directly by
+ * the routes and by tests.
  */
-export const downloadDocumentFile = async (
-  id: string
-): Promise<{ buffer: Buffer; contentType: string; filename: string }> => {
-  const documentReference = await medplumService.getDocumentReference(id);
-  const attachment = documentReference.content?.[0]?.attachment;
+@Service()
+export class DocumentReferenceService {
+  constructor(private readonly medplumService: MedplumService) {}
 
-  if (!attachment?.url) {
-    throw new Error("DocumentReference has no downloadable attachment url");
+  /**
+   * Uploads the file as a Binary, then creates the DocumentReference that
+   * points at it. Two Medplum calls - the Binary must exist first so its id
+   * can be embedded in the attachment url.
+   * @param input - A validated create-document-reference body.
+   * @returns The created DocumentReference plus the linked Binary id.
+   */
+  async createDocumentReference(input: CreateDocumentReferenceInput): Promise<{
+    documentReference: WithId<DocumentReference>;
+    binaryId: string;
+  }> {
+    const fileBuffer = decodeFile(input);
+
+    // Step 1 - upload the raw bytes
+    const binary = await this.medplumService.createBinary(
+      fileBuffer,
+      input.contentType.trim(),
+      input.title.trim()
+    );
+
+    // Step 2 - create the DocumentReference referencing that Binary
+    const documentReference = await this.medplumService.createDocumentReference(
+      buildDocumentReferenceResource(input, binary.id, fileBuffer.length)
+    );
+
+    return { documentReference, binaryId: binary.id };
   }
 
-  // Always re-resolve rather than replaying a possibly-expired presigned url
-  const { buffer, contentType } = await medplumService.downloadBinary(
-    toBinaryReference(attachment.url)
-  );
+  /**
+   * Retrieves a DocumentReference by its Medplum id.
+   * @param id - The Medplum-assigned DocumentReference id.
+   * @returns The matching DocumentReference resource.
+   */
+  async getDocumentReferenceById(
+    id: string
+  ): Promise<WithId<DocumentReference>> {
+    return await this.medplumService.getDocumentReference(id);
+  }
 
-  return {
-    buffer,
-    // Prefer what the resource recorded; fall back to what Medplum served
-    contentType:
-      attachment.contentType ?? contentType ?? "application/octet-stream",
-    filename: attachment.title ?? `document-${id}`,
-  };
-};
+  /**
+   * Searches DocumentReferences, applying validation-safe defaults.
+   * @param query - The raw req.query object.
+   * @returns The page of matches, with the raw Bundle on `.bundle`.
+   */
+  async getAllDocumentReferences(query: unknown) {
+    return await this.medplumService.searchDocumentReferences(
+      buildDocumentReferenceSearchQuery(query)
+    );
+  }
+
+  /**
+   * Resolves a DocumentReference's first attachment and downloads its bytes.
+   * @param id - The DocumentReference id.
+   * @returns The file bytes, MIME type, and filename for the HTTP response.
+   * @throws Error when the document has no downloadable attachment url.
+   */
+  async downloadDocumentFile(
+    id: string
+  ): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
+    const documentReference = await this.medplumService.getDocumentReference(
+      id
+    );
+    const attachment = documentReference.content?.[0]?.attachment;
+
+    if (!attachment?.url) {
+      throw new Error("DocumentReference has no downloadable attachment url");
+    }
+
+    // Always re-resolve rather than replaying a possibly-expired presigned url
+    const { buffer, contentType } = await this.medplumService.downloadBinary(
+      toBinaryReference(attachment.url)
+    );
+
+    return {
+      buffer,
+      // Prefer what the resource recorded; fall back to what Medplum served
+      contentType:
+        attachment.contentType ?? contentType ?? "application/octet-stream",
+      filename: attachment.title ?? `document-${id}`,
+    };
+  }
+}
