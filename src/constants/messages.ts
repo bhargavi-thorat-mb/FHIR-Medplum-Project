@@ -19,6 +19,12 @@ export const MESSAGES = {
     "Too many failed authentication attempts. Please try again later.",
   /** Envelope message when the global flood cap rejects a caller. */
   GLOBAL_RATE_LIMIT_EXCEEDED: "Too many requests. Please try again later.",
+  /**
+   * Envelope message when a per-route cap rejects a caller. Deliberately names
+   * no domain - one string is reused by every createRouteRateLimit instance.
+   */
+  ROUTE_RATE_LIMIT_EXCEEDED:
+    "Too many requests for this resource. Please try again later.",
 } as const;
 
 /**
@@ -31,4 +37,11 @@ export const VALIDATION_ERRORS = {
   RATE_LIMIT_EXCEEDED:
     "Rate limit: 10 failed authentication attempts per 15 minutes per IP",
   GLOBAL_RATE_LIMIT_EXCEEDED: "Rate limit: 100 requests per minute per IP",
+  /**
+   * No concrete numbers here, unlike the two above: each createRouteRateLimit
+   * instance carries its own limit and window, so the caller reads them off
+   * the RateLimit-Policy response header instead.
+   */
+  ROUTE_RATE_LIMIT_EXCEEDED:
+    "Rate limit: too many requests to this resource per IP",
 } as const;

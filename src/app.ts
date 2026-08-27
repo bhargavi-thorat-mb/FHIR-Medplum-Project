@@ -9,8 +9,14 @@ import { apiKeyAuth } from "./middleware/apiKeyAuth";
 import { authRateLimit } from "./middleware/authRateLimit";
 import { errorHandler } from "./middleware/errorHandler";
 import { globalRateLimit } from "./middleware/globalRateLimit";
+import { createRouteRateLimit } from "./middleware/routeRateLimit";
 
 const app = express();
+
+// Its own counter, independent of every other domain's. Built once at module
+// load - calling the factory per request would reset the store each time.
+const patientsRateLimit = createRouteRateLimit({ limit: 20 });
+const practitionerRateLimit = createRouteRateLimit({ limit: 5 });
 
 // 15mb ceiling: files arrive base64-encoded in the JSON body, which inflates
 // them ~33%, so this allows roughly an 11mb file. Express defaults to 100kb.
@@ -30,8 +36,8 @@ app.use(globalRateLimit);
 app.use(authRateLimit, apiKeyAuth);
 
 // Every domain router sits behind the API key.
-app.use("/patients",  patientRoutes);
-app.use("/practitioners", practitionerRoutes);
+app.use("/patients", patientsRateLimit, patientRoutes);
+app.use("/practitioners", practitionerRateLimit, practitionerRoutes);
 app.use("/encounters",encounterRoutes);
 app.use("/document-references", documentReferenceRoutes);
 
