@@ -5,6 +5,7 @@ import WebSocket from "ws";
 import {
   MedplumClient,
   OperationOutcomeError,
+  PatchOperation,
   ResourceArray,
   WithId,
   getStatus,
@@ -341,6 +342,40 @@ export class MedplumService {
   async getDocumentReference(id: string): Promise<WithId<DocumentReference>> {
     await this.login();
     return await this.medplum.readResource("DocumentReference", id);
+  }
+
+  /**
+   * Replaces a DocumentReference wholesale.
+   * The resource must already carry its id - updateResource sends a PUT to
+   * "DocumentReference/{id}" and derives that path from resource.id.
+   * @param documentReference - The complete replacement resource, including id.
+   * @returns The stored resource at its new version.
+   * @throws OperationOutcomeError when the id does not exist (404).
+   */
+  async updateDocumentReference(
+    documentReference: WithId<DocumentReference>
+  ): Promise<WithId<DocumentReference>> {
+    await this.login();
+    return await this.medplum.updateResource<DocumentReference>(
+      documentReference
+    );
+  }
+
+  /**
+   * Applies RFC6902 JSON Patch operations to a DocumentReference.
+   * Operations are built in the domain layer from a flat body, so no caller
+   * outside this service ever hands raw paths to Medplum.
+   * @param id - The Medplum-assigned DocumentReference id.
+   * @param operations - The patch operations to apply, in order.
+   * @returns The stored resource at its new version.
+   * @throws OperationOutcomeError when the id does not exist or a path does not resolve.
+   */
+  async patchDocumentReference(
+    id: string,
+    operations: PatchOperation[]
+  ): Promise<WithId<DocumentReference>> {
+    await this.login();
+    return await this.medplum.patchResource("DocumentReference", id, operations);
   }
 
   /**

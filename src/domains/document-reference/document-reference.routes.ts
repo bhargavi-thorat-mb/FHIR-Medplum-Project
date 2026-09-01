@@ -8,6 +8,8 @@ import { DocumentReferenceController } from "./document-reference.controller";
 import {
   validateCreateDocumentReferenceInput,
   validateDocumentReferenceSearchQuery,
+  validatePatchDocumentReferenceInput,
+  validateUpdateDocumentReferenceInput,
 } from "./document-reference.service";
 
 const router = Router();
@@ -46,6 +48,24 @@ router.get(
     "Failed to retrieve document reference"
   )
 ); // GET  /document-references/:id
+router.put(
+  "/:id",
+  requireIdParam,
+  validateBody(validateUpdateDocumentReferenceInput),
+  asyncHandler<{ id: string }>(
+    documentReferenceController.updateDocumentReference,
+    "Failed to update document reference"
+  )
+); // PUT  /document-references/:id
+router.patch(
+  "/:id",
+  requireIdParam,
+  validateBody(validatePatchDocumentReferenceInput),
+  asyncHandler<{ id: string }>(
+    documentReferenceController.patchDocumentReference,
+    "Failed to patch document reference"
+  )
+); // PATCH /document-references/:id
 router.get(
   "/:id/download",
   requireIdParam,

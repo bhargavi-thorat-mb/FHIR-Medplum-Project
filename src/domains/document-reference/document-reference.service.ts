@@ -1,6 +1,6 @@
 // Type-only imports so @medplum/core is never required ahead of the
 // WebSocket polyfill in medplum.service.ts
-import type { WithId } from "@medplum/core";
+import type { PatchOperation, WithId } from "@medplum/core";
 import type { Attachment, DocumentReference } from "@medplum/fhirtypes";
 import { Service } from "typedi";
 import { MedplumService } from "../../services/medplum.service";
@@ -19,11 +19,33 @@ import {
 } from "../../constants/mappings";
 import type {
   CreateDocumentReferenceInput,
+  DocumentReferenceMetadataInput,
   DocumentReferenceSearchQuery,
+  PatchDocumentReferenceInput,
+  UpdateDocumentReferenceInput,
 } from "./document-reference.types";
 
 // Friendly type names we accept, derived from the map so the two can't drift
 const ALLOWED_TYPES = Object.keys(DOCUMENT_TYPE_MAP) as DocumentTypeKey[];
+
+// FHIR DocumentReference.status value set - required on every resource
+const ALLOWED_STATUSES = [
+  "current",
+  "superseded",
+  "entered-in-error",
+] as const;
+
+// FHIR DocumentReference.docStatus value set - optional, never set on create
+const ALLOWED_DOC_STATUSES = [
+  "preliminary",
+  "final",
+  "amended",
+  "entered-in-error",
+] as const;
+
+// The only fields PATCH accepts. Anything else is rejected rather than
+// silently ignored, so a typo'd field never looks like a successful no-op.
+const PATCHABLE_FIELDS = ["title", "status", "docStatus", "type"] as const;
 
 // Standard base64 alphabet with optional padding
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -51,22 +73,12 @@ const stripDataUri = (value: string): string => {
 };
 
 /**
- * Validates the raw POST /document-references body before any Medplum call.
- * Reference ids are checked for shape only - whether they resolve is left
- * to Medplum, surfacing through toHttpError.
- * @param body - The unparsed request body.
- * @returns Human-readable error messages; empty array means valid.
+ * The metadata checks shared by the create and update bodies.
+ * Kept separate so PUT can enforce exactly the same rules as POST without
+ * inheriting its fileBase64 requirement.
  */
-export const validateCreateDocumentReferenceInput = (
-  body: unknown
-): string[] => {
+const validateMetadataFields = (input: Record<string, unknown>): string[] => {
   const errors: string[] = [];
-
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    return ["Request body must be a JSON object"];
-  }
-
-  const input = body as Record<string, unknown>;
 
   // Required reference ids and free-text fields
   for (const field of [
@@ -87,6 +99,29 @@ export const validateCreateDocumentReferenceInput = (
     errors.push(`type must be one of: ${ALLOWED_TYPES.join(", ")}`);
   }
 
+  return errors;
+};
+
+/**
+ * Validates the raw POST /document-references body before any Medplum call.
+ * Reference ids are checked for shape only - whether they resolve is left
+ * to Medplum, surfacing through toHttpError.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validateCreateDocumentReferenceInput = (
+  body: unknown
+): string[] => {
+  const errors: string[] = [];
+
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return ["Request body must be a JSON object"];
+  }
+
+  const input = body as Record<string, unknown>;
+
+  errors.push(...validateMetadataFields(input));
+
   // fileBase64 - required, must actually decode
   if (!isNonEmptyString(input.fileBase64)) {
     errors.push("fileBase64 is required and must be a non-empty string");
@@ -95,6 +130,32 @@ export const validateCreateDocumentReferenceInput = (
   }
 
   return errors;
+};
+
+/**
+ * Validates the raw PUT /document-references/:id body.
+ * Identical to the create checks minus fileBase64 - a metadata-only replace
+ * never re-uploads the file, so the stored Binary is untouched.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validateUpdateDocumentReferenceInput = (
+  body: unknown
+): string[] => {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return ["Request body must be a JSON object"];
+  }
+
+  const input = body as Record<string, unknown>;
+
+  // Reject a re-upload attempt outright rather than accepting and ignoring it
+  if (input.fileBase64 !== undefined) {
+    return [
+      "fileBase64 is not accepted on update - PUT replaces metadata only, the stored file is unchanged",
+    ];
+  }
+
+  return validateMetadataFields(input);
 };
 
 /**
@@ -114,7 +175,7 @@ export const decodeFile = (input: CreateDocumentReferenceInput): Buffer => {
  * @returns A FHIR R4 DocumentReference ready to be created in Medplum.
  */
 export const buildDocumentReferenceResource = (
-  input: CreateDocumentReferenceInput,
+  input: DocumentReferenceMetadataInput,
   binaryId: string,
   size: number
 ): DocumentReference => {
@@ -152,6 +213,198 @@ export const buildDocumentReferenceResource = (
       encounter: [{ reference: `Encounter/${input.encounterId.trim()}` }],
     },
   };
+};
+
+/**
+ * Rebuilds a stored DocumentReference with replacement metadata.
+ *
+ * Replaces everything a client can set at create time: subject, encounter
+ * context, coded type, description, and the attachment's contentType/title.
+ *
+ * Deliberately carries over four things the caller cannot set here:
+ * - the attachment url, size and creation, because no new file was uploaded
+ * - `date`, which records when the reference was first created
+ * - `status` and `docStatus`, which are lifecycle fields owned by PATCH; a
+ *   PUT that silently reset them to "current" would undo a correction
+ * `meta` is left off entirely so Medplum assigns the next versionId itself.
+ * @param input - A body that has passed validateUpdateDocumentReferenceInput.
+ * @param existing - The resource as currently stored.
+ * @returns The complete replacement resource, carrying its id.
+ */
+export const buildUpdatedDocumentReferenceResource = (
+  input: UpdateDocumentReferenceInput,
+  existing: WithId<DocumentReference>
+): WithId<DocumentReference> => {
+  const documentType = DOCUMENT_TYPE_MAP[input.type];
+
+  // Spread first so url/size/creation survive, then override what PUT owns
+  const attachment: Attachment = {
+    ...existing.content?.[0]?.attachment,
+    contentType: input.contentType.trim(),
+    title: input.title.trim(),
+  };
+
+  return {
+    resourceType: "DocumentReference",
+    id: existing.id,
+    status: existing.status,
+    ...(existing.docStatus ? { docStatus: existing.docStatus } : {}),
+    type: {
+      coding: [
+        {
+          system: LOINC_SYSTEM,
+          code: documentType.code,
+          display: documentType.display,
+        },
+      ],
+      text: documentType.display,
+    },
+    subject: { reference: `Patient/${input.patientId.trim()}` },
+    ...(existing.date ? { date: existing.date } : {}),
+    description: input.title.trim(),
+    content: [{ attachment }],
+    context: {
+      encounter: [{ reference: `Encounter/${input.encounterId.trim()}` }],
+    },
+  };
+};
+
+/**
+ * Validates the raw PATCH /document-references/:id body.
+ *
+ * Unknown keys are rejected rather than ignored - a client that misspells a
+ * field should hear about it, not receive a 200 that changed nothing. At least
+ * one patchable field must be present, so an empty body cannot produce an
+ * empty operation list.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validatePatchDocumentReferenceInput = (
+  body: unknown
+): string[] => {
+  const errors: string[] = [];
+
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return ["Request body must be a JSON object"];
+  }
+
+  const input = body as Record<string, unknown>;
+
+  const unknown = Object.keys(input).filter(
+    (key) => !PATCHABLE_FIELDS.includes(key as (typeof PATCHABLE_FIELDS)[number])
+  );
+  if (unknown.length > 0) {
+    errors.push(
+      `unsupported field(s): ${unknown.join(", ")} - patchable fields are: ${PATCHABLE_FIELDS.join(", ")}`
+    );
+  }
+
+  const supplied = PATCHABLE_FIELDS.filter(
+    (field) => input[field] !== undefined
+  );
+  if (supplied.length === 0) {
+    errors.push(
+      `at least one of ${PATCHABLE_FIELDS.join(", ")} must be provided`
+    );
+  }
+
+  if (input.title !== undefined && !isNonEmptyString(input.title)) {
+    errors.push("title must be a non-empty string when provided");
+  }
+
+  if (input.status !== undefined) {
+    if (!isNonEmptyString(input.status)) {
+      errors.push("status must be a non-empty string when provided");
+    } else if (
+      !ALLOWED_STATUSES.includes(
+        input.status as (typeof ALLOWED_STATUSES)[number]
+      )
+    ) {
+      errors.push(`status must be one of: ${ALLOWED_STATUSES.join(", ")}`);
+    }
+  }
+
+  if (input.docStatus !== undefined) {
+    if (!isNonEmptyString(input.docStatus)) {
+      errors.push("docStatus must be a non-empty string when provided");
+    } else if (
+      !ALLOWED_DOC_STATUSES.includes(
+        input.docStatus as (typeof ALLOWED_DOC_STATUSES)[number]
+      )
+    ) {
+      errors.push(
+        `docStatus must be one of: ${ALLOWED_DOC_STATUSES.join(", ")}`
+      );
+    }
+  }
+
+  if (input.type !== undefined) {
+    if (!isNonEmptyString(input.type)) {
+      errors.push("type must be a non-empty string when provided");
+    } else if (!ALLOWED_TYPES.includes(input.type as DocumentTypeKey)) {
+      errors.push(`type must be one of: ${ALLOWED_TYPES.join(", ")}`);
+    }
+  }
+
+  return errors;
+};
+
+/**
+ * Translates a validated flat patch body into RFC6902 operations.
+ *
+ * `title` emits two operations, because the create path writes it to both
+ * attachment.title and description - patching one alone would let them drift.
+ * Optional fields use "add", which RFC6902 defines as an upsert for object
+ * members, so docStatus works whether or not it was previously set.
+ * @param input - A body that has passed validatePatchDocumentReferenceInput.
+ * @returns The operations to apply, in a stable order.
+ */
+export const buildDocumentReferencePatchOperations = (
+  input: PatchDocumentReferenceInput
+): PatchOperation[] => {
+  const operations: PatchOperation[] = [];
+
+  if (input.title !== undefined) {
+    const title = input.title.trim();
+    operations.push({
+      op: "replace",
+      path: "/content/0/attachment/title",
+      value: title,
+    });
+    operations.push({ op: "add", path: "/description", value: title });
+  }
+
+  if (input.status !== undefined) {
+    operations.push({ op: "replace", path: "/status", value: input.status });
+  }
+
+  if (input.docStatus !== undefined) {
+    operations.push({
+      op: "add",
+      path: "/docStatus",
+      value: input.docStatus,
+    });
+  }
+
+  if (input.type !== undefined) {
+    const documentType = DOCUMENT_TYPE_MAP[input.type];
+    operations.push({
+      op: "replace",
+      path: "/type",
+      value: {
+        coding: [
+          {
+            system: LOINC_SYSTEM,
+            code: documentType.code,
+            display: documentType.display,
+          },
+        ],
+        text: documentType.display,
+      },
+    });
+  }
+
+  return operations;
 };
 
 /**
@@ -323,6 +576,48 @@ export class DocumentReferenceService {
     id: string
   ): Promise<WithId<DocumentReference>> {
     return await this.medplumService.getDocumentReference(id);
+  }
+
+  /**
+   * Replaces a DocumentReference's metadata, leaving its file untouched.
+   *
+   * Reads the resource first because the replacement has to carry forward the
+   * stored attachment and the lifecycle fields PUT does not own - a blind
+   * updateResource built from the request body alone would drop the file url
+   * and reset status.
+   * @param id - The Medplum-assigned DocumentReference id.
+   * @param input - A validated update body.
+   * @returns The stored resource at its new version.
+   * @throws OperationOutcomeError when the id does not exist (404).
+   */
+  async updateDocumentReference(
+    id: string,
+    input: UpdateDocumentReferenceInput
+  ): Promise<WithId<DocumentReference>> {
+    const existing = await this.medplumService.getDocumentReference(id);
+
+    return await this.medplumService.updateDocumentReference(
+      buildUpdatedDocumentReferenceResource(input, existing)
+    );
+  }
+
+  /**
+   * Applies a partial metadata update to a DocumentReference.
+   * The flat body is translated to RFC6902 operations here, so the HTTP layer
+   * never handles FHIR paths.
+   * @param id - The Medplum-assigned DocumentReference id.
+   * @param input - A validated patch body.
+   * @returns The stored resource at its new version.
+   * @throws OperationOutcomeError when the id does not exist or a path does not resolve.
+   */
+  async patchDocumentReference(
+    id: string,
+    input: PatchDocumentReferenceInput
+  ): Promise<WithId<DocumentReference>> {
+    return await this.medplumService.patchDocumentReference(
+      id,
+      buildDocumentReferencePatchOperations(input)
+    );
   }
 
   /**

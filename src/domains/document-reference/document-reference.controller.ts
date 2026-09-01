@@ -3,7 +3,11 @@ import { Service } from "typedi";
 import { HTTP_STATUS } from "../../constants/http";
 import { sendSuccess } from "../../utils/response";
 import { DocumentReferenceService } from "./document-reference.service";
-import type { CreateDocumentReferenceInput } from "./document-reference.types";
+import type {
+  CreateDocumentReferenceInput,
+  PatchDocumentReferenceInput,
+  UpdateDocumentReferenceInput,
+} from "./document-reference.types";
 
 /**
  * HTTP layer for /document-references - unwraps the request, delegates, sends
@@ -95,6 +99,55 @@ export class DocumentReferenceController {
       res,
       HTTP_STATUS.OK,
       "Document reference retrieved successfully",
+      documentReference
+    );
+  };
+
+  /**
+   * PUT /document-references/:id - replaces the document's metadata.
+   *
+   * Metadata only: no file is re-uploaded, so the stored Binary and the
+   * attachment pointing at it survive untouched. Body validation runs in
+   * validateBody middleware on the route, the id guard in requireIdParam.
+   */
+  updateDocumentReference = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const documentReference =
+      await this.documentReferenceService.updateDocumentReference(
+        req.params.id,
+        req.body as UpdateDocumentReferenceInput
+      );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Document reference updated successfully",
+      documentReference
+    );
+  };
+
+  /**
+   * PATCH /document-references/:id - partially updates the document's metadata.
+   *
+   * Accepts a flat body; the translation into RFC6902 operations happens in
+   * the service so FHIR paths never reach the HTTP layer.
+   */
+  patchDocumentReference = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const documentReference =
+      await this.documentReferenceService.patchDocumentReference(
+        req.params.id,
+        req.body as PatchDocumentReferenceInput
+      );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Document reference patched successfully",
       documentReference
     );
   };
