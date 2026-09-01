@@ -6,8 +6,10 @@ import { Service } from "typedi";
 import { MedplumService } from "../../services/medplum.service";
 import {
   applyPaginationParams,
+  isFhirDateTime,
   isNonEmptyString,
   readSingleParam,
+  toReference,
   validatePaginationParams,
 } from "../../utils/validation";
 import { LOINC_SYSTEM } from "../../constants/fhir-systems";
@@ -176,16 +178,40 @@ export const validateDocumentReferenceSearchQuery = (
     }
   }
 
+  // Date bounds - FHIR dateTime, so a date or a full timestamp
+  const startDate = readSingleParam(input.startDate);
+  const endDate = readSingleParam(input.endDate);
+  for (const [field, value] of [
+    ["startDate", startDate],
+    ["endDate", endDate],
+  ] as const) {
+    if (value === undefined) {
+      continue;
+    }
+    if (value.trim().length === 0) {
+      errors.push(`${field} must be a single non-empty value when provided`);
+    } else if (!isFhirDateTime(value.trim())) {
+      errors.push(
+        `${field} must be a valid date (YYYY-MM-DD) or dateTime (YYYY-MM-DDThh:mm:ssZ)`
+      );
+    }
+  }
+
+  // A range cannot end before it starts - same check as the Encounter search
+  if (
+    startDate !== undefined &&
+    endDate !== undefined &&
+    isFhirDateTime(startDate.trim()) &&
+    isFhirDateTime(endDate.trim()) &&
+    new Date(endDate.trim()) < new Date(startDate.trim())
+  ) {
+    errors.push("endDate cannot be before startDate");
+  }
+
   // _count / _offset are validated identically across every list endpoint
   errors.push(...validatePaginationParams(input));
 
   return errors;
-};
-
-/** Normalizes a reference filter to the "ResourceType/{id}" form Medplum expects. */
-const toReference = (value: string, resourceType: string): string => {
-  const trimmed = value.trim();
-  return trimmed.includes("/") ? trimmed : `${resourceType}/${trimmed}`;
 };
 
 /**
@@ -208,6 +234,16 @@ export const buildDocumentReferenceSearchQuery = (
   const patient = readSingleParam(input.patient);
   if (patient !== undefined) {
     params.patient = toReference(patient, "Patient");
+  }
+
+  const startDate = readSingleParam(input.startDate);
+  if (startDate !== undefined) {
+    params.startDate = startDate.trim();
+  }
+
+  const endDate = readSingleParam(input.endDate);
+  if (endDate !== undefined) {
+    params.endDate = endDate.trim();
   }
 
   // Always send a bounded page size so an empty query can't fetch everything

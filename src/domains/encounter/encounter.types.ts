@@ -21,3 +21,16 @@ export interface CreateEncounterInput {
   startDate?: string; // optional, FHIR dateTime -> period.start
   endDate?: string; // optional, FHIR dateTime -> period.end
 }
+
+/**
+ * Sanitized query params for GET /encounters.
+ * `patient` backs FHIR's `subject` search param; the date bounds become a
+ * repeated `date` param with ge/le prefixes in medplum.service.
+ */
+export interface EncounterSearchQuery {
+  patient?: string; // Patient id, or a full "Patient/{id}" reference
+  startDate?: string; // inclusive lower bound on Encounter.period
+  endDate?: string; // inclusive upper bound on Encounter.period
+  _count?: number; // page size
+  _offset?: number; // records to skip
+}

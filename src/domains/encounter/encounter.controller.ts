@@ -43,6 +43,30 @@ export class EncounterController {
   };
 
   /**
+   * GET /encounters - searches Encounters with optional patient and
+   * startDate/endDate filters plus _count/_offset pagination. Query
+   * validation runs in validateQuery middleware on the route.
+   *
+   * Same envelope as the other list endpoints: `data` holds a plain Encounter
+   * array, with `total` (all matches) and `count` (this page) alongside it.
+   * Responds 200 with an empty array when nothing matches - never 404.
+   */
+  getAllEncounters = async (req: Request, res: Response): Promise<Response> => {
+    const encounters = await this.encounterService.getAllEncounters(req.query);
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Encounters retrieved successfully",
+      encounters,
+      {
+        total: encounters.bundle.total ?? encounters.length, // all matches
+        count: encounters.length, // this page
+      }
+    );
+  };
+
+  /**
    * GET /encounters/:id - reads a single Encounter by its Medplum id.
    * The blank-id guard lives in requireIdParam middleware on the route.
    */

@@ -42,13 +42,30 @@ export interface PractitionerSearchParams {
 }
 
 /**
+ * FHIR search params accepted by searchEncounters.
+ * `patient` is our field name; it maps onto FHIR's `subject` search parameter.
+ * `startDate`/`endDate` become a repeated `date` param with ge/le prefixes.
+ */
+export interface EncounterSearchParams {
+  patient?: string;
+  startDate?: string;
+  endDate?: string;
+  _count?: number;
+  _offset?: number;
+}
+
+/**
  * FHIR search params accepted by searchDocumentReferences.
  * `encounter` and `patient` are reference params, so values may be a bare id
  * or a full "ResourceType/{id}" reference.
+ * `startDate`/`endDate` become a repeated `date` param with ge/le prefixes,
+ * matching EncounterSearchParams.
  */
 export interface DocumentReferenceSearchParams {
   encounter?: string;
   patient?: string;
+  startDate?: string;
+  endDate?: string;
   _count?: number;
   _offset?: number;
 }
@@ -245,6 +262,46 @@ export class MedplumService {
   }
 
   /**
+   * Searches Encounter resources. Same auth guard as every other resource.
+   *
+   * Unlike its siblings this builds a URLSearchParams rather than a plain
+   * Record: a date range is expressed as the same key twice
+   * (date=ge2024-01-01&date=le2024-12-31), which a Record cannot represent -
+   * the second bound would overwrite the first. searchResources accepts
+   * URLSearchParams directly via its QueryTypes union.
+   * @param params - Sanitized search params; omitted keys are not sent to Medplum.
+   * @returns Encounters for the requested page, with `.bundle.total` populated.
+   */
+  async searchEncounters(
+    params: EncounterSearchParams
+  ): Promise<ResourceArray<WithId<Encounter>>> {
+    await this.login();
+
+    // _total=accurate so the Bundle carries a real total - Medplum omits
+    // Bundle.total entirely unless _total is explicitly requested.
+    const query = new URLSearchParams({ _total: "accurate" });
+
+    // FHIR names the patient-reference search param `subject` on Encounter
+    if (params.patient !== undefined) {
+      query.set("subject", params.patient);
+    }
+    if (params.startDate !== undefined) {
+      query.append("date", `ge${params.startDate}`);
+    }
+    if (params.endDate !== undefined) {
+      query.append("date", `le${params.endDate}`);
+    }
+    if (params._count !== undefined) {
+      query.set("_count", String(params._count));
+    }
+    if (params._offset !== undefined) {
+      query.set("_offset", String(params._offset));
+    }
+
+    return await this.medplum.searchResources("Encounter", query);
+  }
+
+  /**
    * Uploads raw file bytes as a Binary resource.
    * Node Buffers are Uint8Array subclasses, so they satisfy BinarySource directly.
    * @param data - The file bytes.
@@ -298,19 +355,27 @@ export class MedplumService {
 
     // _total=accurate so the Bundle carries a real total - Medplum omits
     // Bundle.total entirely unless _total is explicitly requested.
-    const query: Record<string, string> = { _total: "accurate" };
+    // URLSearchParams rather than a Record for the same reason as
+    // searchEncounters: a date range repeats the `date` key.
+    const query = new URLSearchParams({ _total: "accurate" });
 
     if (params.encounter !== undefined) {
-      query.encounter = params.encounter;
+      query.set("encounter", params.encounter);
     }
     if (params.patient !== undefined) {
-      query.patient = params.patient;
+      query.set("patient", params.patient);
+    }
+    if (params.startDate !== undefined) {
+      query.append("date", `ge${params.startDate}`);
+    }
+    if (params.endDate !== undefined) {
+      query.append("date", `le${params.endDate}`);
     }
     if (params._count !== undefined) {
-      query._count = String(params._count);
+      query.set("_count", String(params._count));
     }
     if (params._offset !== undefined) {
-      query._offset = String(params._offset);
+      query.set("_offset", String(params._offset));
     }
 
     return await this.medplum.searchResources("DocumentReference", query);

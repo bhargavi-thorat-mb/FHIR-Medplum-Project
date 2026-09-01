@@ -29,6 +29,8 @@ export interface CreateDocumentReferenceInput {
 export interface DocumentReferenceSearchQuery {
   encounter?: string; // Encounter id, or a full "Encounter/{id}" reference
   patient?: string; // Patient id, or a full "Patient/{id}" reference
+  startDate?: string; // inclusive lower bound on DocumentReference.date
+  endDate?: string; // inclusive upper bound on DocumentReference.date
   _count?: number; // page size
   _offset?: number; // records to skip
 }

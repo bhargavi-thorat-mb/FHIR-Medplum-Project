@@ -111,3 +111,15 @@ export const applyPaginationParams = (
     target._offset = parseIntegerParam(offset);
   }
 };
+
+/**
+ * Normalizes a reference filter to the "ResourceType/{id}" form Medplum expects.
+ * Lets callers pass a bare id or a full reference interchangeably.
+ * @param value - The raw filter value.
+ * @param resourceType - The type to prefix when the value is a bare id.
+ * @returns A "ResourceType/{id}" reference.
+ */
+export const toReference = (value: string, resourceType: string): string => {
+  const trimmed = value.trim();
+  return trimmed.includes("/") ? trimmed : `${resourceType}/${trimmed}`;
+};

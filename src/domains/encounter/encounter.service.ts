@@ -4,7 +4,14 @@ import type { WithId } from "@medplum/core";
 import type { Encounter, Period } from "@medplum/fhirtypes";
 import { Service } from "typedi";
 import { MedplumService } from "../../services/medplum.service";
-import { isFhirDateTime, isNonEmptyString } from "../../utils/validation";
+import {
+  applyPaginationParams,
+  isFhirDateTime,
+  isNonEmptyString,
+  readSingleParam,
+  toReference,
+  validatePaginationParams,
+} from "../../utils/validation";
 import { ACT_CODE_SYSTEM } from "../../constants/fhir-systems";
 import {
   ENCOUNTER_CLASS_MAP,
@@ -12,6 +19,7 @@ import {
 } from "../../constants/mappings";
 import type {
   CreateEncounterInput,
+  EncounterSearchQuery,
   EncounterStatus,
 } from "./encounter.types";
 
@@ -144,6 +152,96 @@ export const buildEncounterResource = (
 };
 
 /**
+ * Validates the raw GET /encounters query string before any Medplum call.
+ * @param query - req.query, whose values may be strings, arrays, or undefined.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validateEncounterSearchQuery = (query: unknown): string[] => {
+  const errors: string[] = [];
+
+  if (typeof query !== "object" || query === null) {
+    return ["Query string could not be parsed"];
+  }
+
+  const input = query as Record<string, unknown>;
+
+  // patient - a bare id or a full reference, single non-blank value
+  const patient = readSingleParam(input.patient);
+  if (patient !== undefined && patient.trim().length === 0) {
+    errors.push("patient must be a single non-empty value when provided");
+  }
+
+  // Date bounds - FHIR dateTime, so a date or a full timestamp
+  const startDate = readSingleParam(input.startDate);
+  const endDate = readSingleParam(input.endDate);
+  for (const [field, value] of [
+    ["startDate", startDate],
+    ["endDate", endDate],
+  ] as const) {
+    if (value === undefined) {
+      continue;
+    }
+    if (value.trim().length === 0) {
+      errors.push(`${field} must be a single non-empty value when provided`);
+    } else if (!isFhirDateTime(value.trim())) {
+      errors.push(
+        `${field} must be a valid date (YYYY-MM-DD) or dateTime (YYYY-MM-DDThh:mm:ssZ)`
+      );
+    }
+  }
+
+  // A range cannot end before it starts - same check as the create path
+  if (
+    startDate !== undefined &&
+    endDate !== undefined &&
+    isFhirDateTime(startDate.trim()) &&
+    isFhirDateTime(endDate.trim()) &&
+    new Date(endDate.trim()) < new Date(startDate.trim())
+  ) {
+    errors.push("endDate cannot be before startDate");
+  }
+
+  // _count / _offset are validated identically across every list endpoint
+  errors.push(...validatePaginationParams(input));
+
+  return errors;
+};
+
+/**
+ * Converts a validated query string into typed, sanitized search params.
+ * Applies the shared default page size when _count is absent.
+ * @param query - A query object that has passed validateEncounterSearchQuery.
+ * @returns Search params safe to hand to medplum.service.
+ */
+export const buildEncounterSearchQuery = (
+  query: unknown
+): EncounterSearchQuery => {
+  const input = (query ?? {}) as Record<string, unknown>;
+  const params: EncounterSearchQuery = {};
+
+  // Accept a bare id or a full reference for convenience
+  const patient = readSingleParam(input.patient);
+  if (patient !== undefined) {
+    params.patient = toReference(patient, "Patient");
+  }
+
+  const startDate = readSingleParam(input.startDate);
+  if (startDate !== undefined) {
+    params.startDate = startDate.trim();
+  }
+
+  const endDate = readSingleParam(input.endDate);
+  if (endDate !== undefined) {
+    params.endDate = endDate.trim();
+  }
+
+  // Always send a bounded page size so an empty query can't fetch everything
+  applyPaginationParams(input, params);
+
+  return params;
+};
+
+/**
  * Encounter orchestration: validate-and-build above, Medplum calls in here.
  *
  * Only the two methods that reach Medplum live on the class - the validator
@@ -176,5 +274,16 @@ export class EncounterService {
    */
   async getEncounterById(id: string): Promise<WithId<Encounter>> {
     return await this.medplumService.getEncounter(id);
+  }
+
+  /**
+   * Searches Encounters, applying validation-safe defaults.
+   * @param query - The raw req.query object.
+   * @returns The page of matching Encounters, with the raw Bundle on `.bundle`.
+   */
+  async getAllEncounters(query: unknown) {
+    return await this.medplumService.searchEncounters(
+      buildEncounterSearchQuery(query)
+    );
   }
 }

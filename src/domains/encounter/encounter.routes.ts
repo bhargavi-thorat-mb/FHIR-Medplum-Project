@@ -3,8 +3,12 @@ import { Container } from "typedi";
 import { asyncHandler } from "../../middleware/asyncHandler";
 import { requireIdParam } from "../../middleware/requireIdParam";
 import { validateBody } from "../../middleware/validateBody";
+import { validateQuery } from "../../middleware/validateQuery";
 import { EncounterController } from "./encounter.controller";
-import { validateCreateEncounterInput } from "./encounter.service";
+import {
+  validateCreateEncounterInput,
+  validateEncounterSearchQuery,
+} from "./encounter.service";
 
 const router = Router();
 
@@ -16,12 +20,21 @@ const encounterController = Container.get(EncounterController);
 // Validation runs as middleware so controllers hold only orchestration.
 // asyncHandler wraps each handler here rather than in the controller, so the
 // failure message sits next to the route it describes.
-// No list route on this domain - create and get-by-id only.
+// "/" and "/:id" match different segment counts, so they cannot shadow each
+// other - but the list route is declared first by convention.
 router.post(
   "/",
   validateBody(validateCreateEncounterInput),
   asyncHandler(encounterController.createEncounter, "Failed to create encounter")
 ); // POST /encounters
+router.get(
+  "/",
+  validateQuery(validateEncounterSearchQuery),
+  asyncHandler(
+    encounterController.getAllEncounters,
+    "Failed to retrieve encounters"
+  )
+); // GET  /encounters
 router.get(
   "/:id",
   requireIdParam,
