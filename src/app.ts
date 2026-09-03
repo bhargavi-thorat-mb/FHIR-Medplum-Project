@@ -1,6 +1,8 @@
 import express from "express";
+import swaggerUi from "swagger-ui-express";
 // Imported for its side effect too: loads dotenv and validates the environment.
 import "./config/env";
+import { swaggerSpec } from "./config/swagger";
 import documentReferenceRoutes from "./domains/document-reference/document-reference.routes";
 import encounterRoutes from "./domains/encounter/encounter.routes";
 import observationRoutes from "./domains/observation/observation.routes";
@@ -35,6 +37,13 @@ app.use(express.json({ limit: "15mb" }));
 app.get("/", (req, res) => {
   res.send("Server Running");
 });
+
+// Unauthenticated API docs - deliberately above apiKeyAuth so the reference
+// can be read without a credential, same as the health check.
+// POC-only: this exposes the full Observation surface, including example
+// patient and encounter ids, to anyone who can reach the host. Gate it behind
+// apiKeyAuth (or drop it in production) before this leaves the POC.
+app.use("/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 // The outermost, broadest cap - registered first so flooding traffic is
 // rejected as early and cheaply as possible, before any auth-specific work.
