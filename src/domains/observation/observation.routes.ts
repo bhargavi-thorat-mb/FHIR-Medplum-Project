@@ -1,4 +1,5 @@
 import { Router } from "express";
+import bloodGlucoseRoutes from "./blood-glucose.routes";
 import bloodPressureRoutes from "./blood-pressure.routes";
 import heartRateRoutes from "./heart-rate.routes";
 import temperatureRoutes from "./temperature.routes";
@@ -18,5 +19,6 @@ const observationRouter = Router();
 observationRouter.use("/bloodpressure", bloodPressureRoutes);
 observationRouter.use("/heartrate", heartRateRoutes);
 observationRouter.use("/temperature", temperatureRoutes);
+observationRouter.use("/bloodglucose", bloodGlucoseRoutes);
 
 export default observationRouter;

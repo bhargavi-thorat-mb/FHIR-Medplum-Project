@@ -9,6 +9,7 @@ import {
   UCUM_SYSTEM,
 } from "../../constants/fhir-systems";
 import {
+  BLOOD_GLUCOSE,
   BLOOD_PRESSURE_COMPONENTS,
   BLOOD_PRESSURE_PANEL,
   BODY_TEMPERATURE,
@@ -25,6 +26,7 @@ import {
   validatePaginationParams,
 } from "../../utils/validation";
 import type {
+  CreateBloodGlucoseInput,
   CreateBloodPressureInput,
   CreateHeartRateInput,
   CreateSingleValueVitalInput,
@@ -32,10 +34,12 @@ import type {
   CreateVitalInputBase,
   ObservationSearchQuery,
   ObservationStatus,
+  PatchBloodGlucoseInput,
   PatchBloodPressureInput,
   PatchHeartRateInput,
   PatchSingleValueVitalInput,
   PatchTemperatureInput,
+  UpdateBloodGlucoseInput,
   UpdateBloodPressureInput,
   UpdateHeartRateInput,
   UpdateTemperatureInput,
@@ -769,6 +773,68 @@ export const buildTemperaturePatchOperations = (
 ): PatchOperation[] => buildSingleValuePatchOperations(input);
 
 /**
+ * Validates the raw POST /observation/bloodglucose body.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validateCreateBloodGlucoseInput = (body: unknown): string[] =>
+  validateSingleValueInput(body, VITAL_RANGES.bloodGlucose);
+
+/**
+ * Validates the raw PUT /observation/bloodglucose/:id body.
+ * Same rules as create - a full replace supplies every field create does.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validateUpdateBloodGlucoseInput = (body: unknown): string[] =>
+  validateCreateBloodGlucoseInput(body);
+
+/**
+ * Maps a validated blood glucose body onto a typed FHIR R4 Observation.
+ * Always mg/dL - a site reporting mmol/L would need its own vital rather than
+ * a unit field, since the unit is fixed server-side.
+ * @param input - A body that has passed validateCreateBloodGlucoseInput.
+ * @returns A FHIR R4 Observation ready to be created in Medplum.
+ */
+export const buildBloodGlucoseResource = (
+  input: CreateBloodGlucoseInput
+): Observation => buildSingleValueResource(input, BLOOD_GLUCOSE);
+
+/**
+ * Rebuilds a stored blood glucose Observation with a replacement value.
+ * @param input - A body that has passed validateUpdateBloodGlucoseInput.
+ * @param existing - The resource as currently stored.
+ * @returns The complete replacement resource, carrying its id.
+ */
+export const buildUpdatedBloodGlucoseResource = (
+  input: UpdateBloodGlucoseInput,
+  existing: WithId<Observation>
+): WithId<Observation> =>
+  carryForwardVitalFields(
+    buildBloodGlucoseResource(input),
+    existing,
+    input.status,
+    input.effectiveDateTime
+  );
+
+/**
+ * Validates the raw PATCH /observation/bloodglucose/:id body.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validatePatchBloodGlucoseInput = (body: unknown): string[] =>
+  validateVitalPatchInput(body, { value: VITAL_RANGES.bloodGlucose });
+
+/**
+ * Translates a validated blood glucose patch body into RFC6902 operations.
+ * @param input - A body that has passed validatePatchBloodGlucoseInput.
+ * @returns The operations to apply, ending with the forced status replace.
+ */
+export const buildBloodGlucosePatchOperations = (
+  input: PatchBloodGlucoseInput
+): PatchOperation[] => buildSingleValuePatchOperations(input);
+
+/**
  * Every Medplum call the Observation domain makes, across all four vitals.
  *
  * One class rather than one per vital: they are the same FHIR resource type
@@ -983,6 +1049,74 @@ export class ObservationService {
     return await this.medplumService.patchObservation(
       id,
       buildTemperaturePatchOperations(input)
+    );
+  }
+
+  /**
+   * Builds and creates a blood glucose Observation.
+   * @param input - A validated create body.
+   * @returns The created Observation, including its Medplum-assigned id.
+   */
+  async createBloodGlucose(
+    input: CreateBloodGlucoseInput
+  ): Promise<WithId<Observation>> {
+    return await this.medplumService.createObservation(
+      buildBloodGlucoseResource(input)
+    );
+  }
+
+  /**
+   * Retrieves a blood glucose Observation by its Medplum id.
+   * @param id - The Medplum-assigned Observation id.
+   * @returns The matching Observation resource.
+   */
+  async getBloodGlucoseById(id: string): Promise<WithId<Observation>> {
+    return await this.medplumService.getObservation(id);
+  }
+
+  /**
+   * Searches blood glucose Observations, scoped to its LOINC code.
+   * @param query - The raw req.query object.
+   * @returns The page of matching Observations, with the raw Bundle on `.bundle`.
+   */
+  async getAllBloodGlucoses(query: unknown) {
+    return await this.medplumService.searchObservations({
+      ...buildObservationSearchQuery(query),
+      code: BLOOD_GLUCOSE.code,
+    });
+  }
+
+  /**
+   * Replaces a blood glucose Observation's value.
+   * @param id - The Medplum-assigned Observation id.
+   * @param input - A validated update body.
+   * @returns The stored resource at its new version.
+   */
+  async updateBloodGlucose(
+    id: string,
+    input: UpdateBloodGlucoseInput
+  ): Promise<WithId<Observation>> {
+    const existing = await this.medplumService.getObservation(id);
+
+    return await this.medplumService.updateObservation(
+      buildUpdatedBloodGlucoseResource(input, existing)
+    );
+  }
+
+  /**
+   * Applies a partial update to a blood glucose Observation.
+   * Always marks the reading "corrected".
+   * @param id - The Medplum-assigned Observation id.
+   * @param input - A validated patch body.
+   * @returns The stored resource at its new version.
+   */
+  async patchBloodGlucose(
+    id: string,
+    input: PatchBloodGlucoseInput
+  ): Promise<WithId<Observation>> {
+    return await this.medplumService.patchObservation(
+      id,
+      buildBloodGlucosePatchOperations(input)
     );
   }
 }

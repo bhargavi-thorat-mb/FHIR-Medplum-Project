@@ -4,12 +4,15 @@ import { HTTP_STATUS } from "../../constants/http";
 import { sendSuccess } from "../../utils/response";
 import { ObservationService } from "./observation.service";
 import type {
+  CreateBloodGlucoseInput,
   CreateBloodPressureInput,
   CreateHeartRateInput,
   CreateTemperatureInput,
+  PatchBloodGlucoseInput,
   PatchBloodPressureInput,
   PatchHeartRateInput,
   PatchTemperatureInput,
+  UpdateBloodGlucoseInput,
   UpdateBloodPressureInput,
   UpdateHeartRateInput,
   UpdateTemperatureInput,
@@ -349,6 +352,112 @@ export class ObservationController {
       res,
       HTTP_STATUS.OK,
       "Temperature patched successfully",
+      observation
+    );
+  };
+
+  /**
+   * POST /observation/bloodglucose - records a blood glucose reading.
+   * The LOINC code and mg/dL unit come from constants, never the body.
+   */
+  createBloodGlucose = async (
+    req: Request,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.createBloodGlucose(
+      req.body as CreateBloodGlucoseInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.CREATED,
+      "Blood glucose recorded successfully",
+      observation
+    );
+  };
+
+  /**
+   * GET /observation/bloodglucose - searches blood glucose readings.
+   * Scoped to the blood glucose code inside the service, so this can never
+   * return another vital. Responds 200 with an empty array when nothing
+   * matches - never 404.
+   */
+  getAllBloodGlucoses = async (
+    req: Request,
+    res: Response
+  ): Promise<Response> => {
+    const observations = await this.observationService.getAllBloodGlucoses(
+      req.query
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Blood glucose readings retrieved successfully",
+      observations,
+      {
+        total: observations.bundle.total ?? observations.length, // all matches
+        count: observations.length, // this page
+      }
+    );
+  };
+
+  /**
+   * GET /observation/bloodglucose/:id - reads a single reading by id.
+   */
+  getBloodGlucose = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.getBloodGlucoseById(
+      req.params.id
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Blood glucose retrieved successfully",
+      observation
+    );
+  };
+
+  /**
+   * PUT /observation/bloodglucose/:id - replaces a reading's value.
+   */
+  updateBloodGlucose = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.updateBloodGlucose(
+      req.params.id,
+      req.body as UpdateBloodGlucoseInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Blood glucose updated successfully",
+      observation
+    );
+  };
+
+  /**
+   * PATCH /observation/bloodglucose/:id - partially updates a reading.
+   * Always marks the reading "corrected"; status is not client-settable here.
+   */
+  patchBloodGlucose = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.patchBloodGlucose(
+      req.params.id,
+      req.body as PatchBloodGlucoseInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Blood glucose patched successfully",
       observation
     );
   };
