@@ -6,10 +6,13 @@ import { ObservationService } from "./observation.service";
 import type {
   CreateBloodPressureInput,
   CreateHeartRateInput,
+  CreateTemperatureInput,
   PatchBloodPressureInput,
   PatchHeartRateInput,
+  PatchTemperatureInput,
   UpdateBloodPressureInput,
   UpdateHeartRateInput,
+  UpdateTemperatureInput,
 } from "./observation.types";
 
 /**
@@ -240,6 +243,112 @@ export class ObservationController {
       res,
       HTTP_STATUS.OK,
       "Heart rate patched successfully",
+      observation
+    );
+  };
+
+  /**
+   * POST /observation/temperature - records a body temperature reading.
+   * The LOINC code and Celsius unit come from constants, never the body.
+   */
+  createTemperature = async (
+    req: Request,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.createTemperature(
+      req.body as CreateTemperatureInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.CREATED,
+      "Temperature recorded successfully",
+      observation
+    );
+  };
+
+  /**
+   * GET /observation/temperature - searches body temperature readings.
+   * Scoped to the temperature code inside the service, so this can never
+   * return another vital. Responds 200 with an empty array when nothing
+   * matches - never 404.
+   */
+  getAllTemperatures = async (
+    req: Request,
+    res: Response
+  ): Promise<Response> => {
+    const observations = await this.observationService.getAllTemperatures(
+      req.query
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Temperature readings retrieved successfully",
+      observations,
+      {
+        total: observations.bundle.total ?? observations.length, // all matches
+        count: observations.length, // this page
+      }
+    );
+  };
+
+  /**
+   * GET /observation/temperature/:id - reads a single reading by id.
+   */
+  getTemperature = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.getTemperatureById(
+      req.params.id
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Temperature retrieved successfully",
+      observation
+    );
+  };
+
+  /**
+   * PUT /observation/temperature/:id - replaces a reading's value.
+   */
+  updateTemperature = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.updateTemperature(
+      req.params.id,
+      req.body as UpdateTemperatureInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Temperature updated successfully",
+      observation
+    );
+  };
+
+  /**
+   * PATCH /observation/temperature/:id - partially updates a reading.
+   * Always marks the reading "corrected"; status is not client-settable here.
+   */
+  patchTemperature = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.patchTemperature(
+      req.params.id,
+      req.body as PatchTemperatureInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Temperature patched successfully",
       observation
     );
   };

@@ -11,6 +11,7 @@ import {
 import {
   BLOOD_PRESSURE_COMPONENTS,
   BLOOD_PRESSURE_PANEL,
+  BODY_TEMPERATURE,
   HEART_RATE,
   VITAL_SIGNS_CATEGORY,
 } from "../../constants/mappings";
@@ -27,14 +28,17 @@ import type {
   CreateBloodPressureInput,
   CreateHeartRateInput,
   CreateSingleValueVitalInput,
+  CreateTemperatureInput,
   CreateVitalInputBase,
   ObservationSearchQuery,
   ObservationStatus,
   PatchBloodPressureInput,
   PatchHeartRateInput,
   PatchSingleValueVitalInput,
+  PatchTemperatureInput,
   UpdateBloodPressureInput,
   UpdateHeartRateInput,
+  UpdateTemperatureInput,
 } from "./observation.types";
 
 // FHIR observation-status value set. A client may set this on create/update
@@ -702,6 +706,69 @@ export const buildHeartRatePatchOperations = (
 ): PatchOperation[] => buildSingleValuePatchOperations(input);
 
 /**
+ * Validates the raw POST /observation/temperature body.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validateCreateTemperatureInput = (body: unknown): string[] =>
+  validateSingleValueInput(body, VITAL_RANGES.temperature);
+
+/**
+ * Validates the raw PUT /observation/temperature/:id body.
+ * Same rules as create - a full replace supplies every field create does.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validateUpdateTemperatureInput = (body: unknown): string[] =>
+  validateCreateTemperatureInput(body);
+
+/**
+ * Maps a validated temperature body onto a typed FHIR R4 Observation.
+ * Always degrees Celsius - the unit is never client-supplied, so a
+ * Fahrenheit value sent by mistake is caught by the 25-45 range instead of
+ * being silently stored under the wrong unit.
+ * @param input - A body that has passed validateCreateTemperatureInput.
+ * @returns A FHIR R4 Observation ready to be created in Medplum.
+ */
+export const buildTemperatureResource = (
+  input: CreateTemperatureInput
+): Observation => buildSingleValueResource(input, BODY_TEMPERATURE);
+
+/**
+ * Rebuilds a stored temperature Observation with a replacement value.
+ * @param input - A body that has passed validateUpdateTemperatureInput.
+ * @param existing - The resource as currently stored.
+ * @returns The complete replacement resource, carrying its id.
+ */
+export const buildUpdatedTemperatureResource = (
+  input: UpdateTemperatureInput,
+  existing: WithId<Observation>
+): WithId<Observation> =>
+  carryForwardVitalFields(
+    buildTemperatureResource(input),
+    existing,
+    input.status,
+    input.effectiveDateTime
+  );
+
+/**
+ * Validates the raw PATCH /observation/temperature/:id body.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validatePatchTemperatureInput = (body: unknown): string[] =>
+  validateVitalPatchInput(body, { value: VITAL_RANGES.temperature });
+
+/**
+ * Translates a validated temperature patch body into RFC6902 operations.
+ * @param input - A body that has passed validatePatchTemperatureInput.
+ * @returns The operations to apply, ending with the forced status replace.
+ */
+export const buildTemperaturePatchOperations = (
+  input: PatchTemperatureInput
+): PatchOperation[] => buildSingleValuePatchOperations(input);
+
+/**
  * Every Medplum call the Observation domain makes, across all four vitals.
  *
  * One class rather than one per vital: they are the same FHIR resource type
@@ -848,6 +915,74 @@ export class ObservationService {
     return await this.medplumService.patchObservation(
       id,
       buildHeartRatePatchOperations(input)
+    );
+  }
+
+  /**
+   * Builds and creates a body temperature Observation.
+   * @param input - A validated create body.
+   * @returns The created Observation, including its Medplum-assigned id.
+   */
+  async createTemperature(
+    input: CreateTemperatureInput
+  ): Promise<WithId<Observation>> {
+    return await this.medplumService.createObservation(
+      buildTemperatureResource(input)
+    );
+  }
+
+  /**
+   * Retrieves a body temperature Observation by its Medplum id.
+   * @param id - The Medplum-assigned Observation id.
+   * @returns The matching Observation resource.
+   */
+  async getTemperatureById(id: string): Promise<WithId<Observation>> {
+    return await this.medplumService.getObservation(id);
+  }
+
+  /**
+   * Searches body temperature Observations, scoped to its LOINC code.
+   * @param query - The raw req.query object.
+   * @returns The page of matching Observations, with the raw Bundle on `.bundle`.
+   */
+  async getAllTemperatures(query: unknown) {
+    return await this.medplumService.searchObservations({
+      ...buildObservationSearchQuery(query),
+      code: BODY_TEMPERATURE.code,
+    });
+  }
+
+  /**
+   * Replaces a body temperature Observation's value.
+   * @param id - The Medplum-assigned Observation id.
+   * @param input - A validated update body.
+   * @returns The stored resource at its new version.
+   */
+  async updateTemperature(
+    id: string,
+    input: UpdateTemperatureInput
+  ): Promise<WithId<Observation>> {
+    const existing = await this.medplumService.getObservation(id);
+
+    return await this.medplumService.updateObservation(
+      buildUpdatedTemperatureResource(input, existing)
+    );
+  }
+
+  /**
+   * Applies a partial update to a body temperature Observation.
+   * Always marks the reading "corrected".
+   * @param id - The Medplum-assigned Observation id.
+   * @param input - A validated patch body.
+   * @returns The stored resource at its new version.
+   */
+  async patchTemperature(
+    id: string,
+    input: PatchTemperatureInput
+  ): Promise<WithId<Observation>> {
+    return await this.medplumService.patchObservation(
+      id,
+      buildTemperaturePatchOperations(input)
     );
   }
 }
