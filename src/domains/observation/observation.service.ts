@@ -11,6 +11,7 @@ import {
 import {
   BLOOD_PRESSURE_COMPONENTS,
   BLOOD_PRESSURE_PANEL,
+  HEART_RATE,
   VITAL_SIGNS_CATEGORY,
 } from "../../constants/mappings";
 import { MedplumService } from "../../services/medplum.service";
@@ -24,11 +25,16 @@ import {
 } from "../../utils/validation";
 import type {
   CreateBloodPressureInput,
+  CreateHeartRateInput,
+  CreateSingleValueVitalInput,
   CreateVitalInputBase,
   ObservationSearchQuery,
   ObservationStatus,
   PatchBloodPressureInput,
+  PatchHeartRateInput,
+  PatchSingleValueVitalInput,
   UpdateBloodPressureInput,
+  UpdateHeartRateInput,
 } from "./observation.types";
 
 // FHIR observation-status value set. A client may set this on create/update
@@ -548,6 +554,154 @@ export const buildBloodPressurePatchOperations = (
 };
 
 /**
+ * The shape every single-value vital's constant satisfies.
+ * Structural, not a union of the three consts, so adding a fourth
+ * single-value vital needs no change here.
+ */
+interface SingleValueVital {
+  readonly code: string;
+  readonly display: string;
+  readonly unitCode: string;
+  readonly unitDisplay: string;
+}
+
+/**
+ * Validates a create/update body for any single-value vital.
+ * @param body - The unparsed request body.
+ * @param range - The plausibility bounds for this vital's reading.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+const validateSingleValueInput = (
+  body: unknown,
+  range: { min: number; max: number }
+): string[] => {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return ["Request body must be a JSON object"];
+  }
+
+  const input = body as Record<string, unknown>;
+
+  return [
+    ...validateVitalBaseFields(input),
+    ...validateReading(input.value, "value", range, true),
+  ];
+};
+
+/**
+ * Maps a validated single-value body onto a typed FHIR R4 Observation.
+ * The reading sits directly on valueQuantity - no component array, which is
+ * what distinguishes these three from the blood pressure panel.
+ * @param input - A validated create/update body.
+ * @param vital - The vital's hardcoded LOINC code and UCUM unit.
+ * @returns A FHIR R4 Observation ready to be created in Medplum.
+ */
+const buildSingleValueResource = (
+  input: CreateSingleValueVitalInput,
+  vital: SingleValueVital
+): Observation => ({
+  ...buildVitalBase(input),
+  code: {
+    coding: [
+      {
+        system: LOINC_SYSTEM,
+        code: vital.code,
+        display: vital.display,
+      },
+    ],
+    text: vital.display,
+  },
+  valueQuantity: {
+    value: input.value,
+    unit: vital.unitDisplay,
+    system: UCUM_SYSTEM,
+    code: vital.unitCode,
+  },
+});
+
+/**
+ * Translates a validated single-value patch body into RFC6902 operations.
+ * @param input - A validated patch body.
+ * @returns The operations to apply, ending with the forced status replace.
+ */
+const buildSingleValuePatchOperations = (
+  input: PatchSingleValueVitalInput
+): PatchOperation[] => {
+  const operations: PatchOperation[] = [];
+
+  if (input.value !== undefined) {
+    operations.push({
+      op: "replace",
+      path: "/valueQuantity/value",
+      value: input.value,
+    });
+  }
+
+  operations.push(...effectiveDateTimeOperation(input.effectiveDateTime));
+
+  return withCorrectedStatus(operations);
+};
+
+/**
+ * Validates the raw POST /observation/heartrate body.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validateCreateHeartRateInput = (body: unknown): string[] =>
+  validateSingleValueInput(body, VITAL_RANGES.heartRate);
+
+/**
+ * Validates the raw PUT /observation/heartrate/:id body.
+ * Same rules as create - a full replace supplies every field create does.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validateUpdateHeartRateInput = (body: unknown): string[] =>
+  validateCreateHeartRateInput(body);
+
+/**
+ * Maps a validated heart rate body onto a typed FHIR R4 Observation.
+ * @param input - A body that has passed validateCreateHeartRateInput.
+ * @returns A FHIR R4 Observation ready to be created in Medplum.
+ */
+export const buildHeartRateResource = (
+  input: CreateHeartRateInput
+): Observation => buildSingleValueResource(input, HEART_RATE);
+
+/**
+ * Rebuilds a stored heart rate Observation with a replacement value.
+ * @param input - A body that has passed validateUpdateHeartRateInput.
+ * @param existing - The resource as currently stored.
+ * @returns The complete replacement resource, carrying its id.
+ */
+export const buildUpdatedHeartRateResource = (
+  input: UpdateHeartRateInput,
+  existing: WithId<Observation>
+): WithId<Observation> =>
+  carryForwardVitalFields(
+    buildHeartRateResource(input),
+    existing,
+    input.status,
+    input.effectiveDateTime
+  );
+
+/**
+ * Validates the raw PATCH /observation/heartrate/:id body.
+ * @param body - The unparsed request body.
+ * @returns Human-readable error messages; empty array means valid.
+ */
+export const validatePatchHeartRateInput = (body: unknown): string[] =>
+  validateVitalPatchInput(body, { value: VITAL_RANGES.heartRate });
+
+/**
+ * Translates a validated heart rate patch body into RFC6902 operations.
+ * @param input - A body that has passed validatePatchHeartRateInput.
+ * @returns The operations to apply, ending with the forced status replace.
+ */
+export const buildHeartRatePatchOperations = (
+  input: PatchHeartRateInput
+): PatchOperation[] => buildSingleValuePatchOperations(input);
+
+/**
  * Every Medplum call the Observation domain makes, across all four vitals.
  *
  * One class rather than one per vital: they are the same FHIR resource type
@@ -626,6 +780,74 @@ export class ObservationService {
     return await this.medplumService.patchObservation(
       id,
       buildBloodPressurePatchOperations(input)
+    );
+  }
+
+  /**
+   * Builds and creates a heart rate Observation.
+   * @param input - A validated create body.
+   * @returns The created Observation, including its Medplum-assigned id.
+   */
+  async createHeartRate(
+    input: CreateHeartRateInput
+  ): Promise<WithId<Observation>> {
+    return await this.medplumService.createObservation(
+      buildHeartRateResource(input)
+    );
+  }
+
+  /**
+   * Retrieves a heart rate Observation by its Medplum id.
+   * @param id - The Medplum-assigned Observation id.
+   * @returns The matching Observation resource.
+   */
+  async getHeartRateById(id: string): Promise<WithId<Observation>> {
+    return await this.medplumService.getObservation(id);
+  }
+
+  /**
+   * Searches heart rate Observations, scoped to the heart rate LOINC code.
+   * @param query - The raw req.query object.
+   * @returns The page of matching Observations, with the raw Bundle on `.bundle`.
+   */
+  async getAllHeartRates(query: unknown) {
+    return await this.medplumService.searchObservations({
+      ...buildObservationSearchQuery(query),
+      code: HEART_RATE.code,
+    });
+  }
+
+  /**
+   * Replaces a heart rate Observation's value.
+   * @param id - The Medplum-assigned Observation id.
+   * @param input - A validated update body.
+   * @returns The stored resource at its new version.
+   */
+  async updateHeartRate(
+    id: string,
+    input: UpdateHeartRateInput
+  ): Promise<WithId<Observation>> {
+    const existing = await this.medplumService.getObservation(id);
+
+    return await this.medplumService.updateObservation(
+      buildUpdatedHeartRateResource(input, existing)
+    );
+  }
+
+  /**
+   * Applies a partial update to a heart rate Observation.
+   * Always marks the reading "corrected".
+   * @param id - The Medplum-assigned Observation id.
+   * @param input - A validated patch body.
+   * @returns The stored resource at its new version.
+   */
+  async patchHeartRate(
+    id: string,
+    input: PatchHeartRateInput
+  ): Promise<WithId<Observation>> {
+    return await this.medplumService.patchObservation(
+      id,
+      buildHeartRatePatchOperations(input)
     );
   }
 }

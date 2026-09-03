@@ -1,5 +1,6 @@
 import { Router } from "express";
 import bloodPressureRoutes from "./blood-pressure.routes";
+import heartRateRoutes from "./heart-rate.routes";
 
 const observationRouter = Router();
 
@@ -14,5 +15,6 @@ const observationRouter = Router();
 // Each vital's routes file is a standalone Router sub-mounted here rather than
 // in app.ts, so app.ts holds exactly one Observation mount.
 observationRouter.use("/bloodpressure", bloodPressureRoutes);
+observationRouter.use("/heartrate", heartRateRoutes);
 
 export default observationRouter;

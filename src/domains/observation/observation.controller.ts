@@ -5,8 +5,11 @@ import { sendSuccess } from "../../utils/response";
 import { ObservationService } from "./observation.service";
 import type {
   CreateBloodPressureInput,
+  CreateHeartRateInput,
   PatchBloodPressureInput,
+  PatchHeartRateInput,
   UpdateBloodPressureInput,
+  UpdateHeartRateInput,
 } from "./observation.types";
 
 /**
@@ -137,6 +140,106 @@ export class ObservationController {
       res,
       HTTP_STATUS.OK,
       "Blood pressure patched successfully",
+      observation
+    );
+  };
+
+  /**
+   * POST /observation/heartrate - records a heart rate reading.
+   * The LOINC code and /min unit come from constants, never the body.
+   */
+  createHeartRate = async (req: Request, res: Response): Promise<Response> => {
+    const observation = await this.observationService.createHeartRate(
+      req.body as CreateHeartRateInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.CREATED,
+      "Heart rate recorded successfully",
+      observation
+    );
+  };
+
+  /**
+   * GET /observation/heartrate - searches heart rate readings.
+   * Scoped to the heart rate code inside the service, so this can never
+   * return another vital. Responds 200 with an empty array when nothing
+   * matches - never 404.
+   */
+  getAllHeartRates = async (req: Request, res: Response): Promise<Response> => {
+    const observations = await this.observationService.getAllHeartRates(
+      req.query
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Heart rate readings retrieved successfully",
+      observations,
+      {
+        total: observations.bundle.total ?? observations.length, // all matches
+        count: observations.length, // this page
+      }
+    );
+  };
+
+  /**
+   * GET /observation/heartrate/:id - reads a single reading by id.
+   */
+  getHeartRate = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.getHeartRateById(
+      req.params.id
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Heart rate retrieved successfully",
+      observation
+    );
+  };
+
+  /**
+   * PUT /observation/heartrate/:id - replaces a reading's value.
+   */
+  updateHeartRate = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.updateHeartRate(
+      req.params.id,
+      req.body as UpdateHeartRateInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Heart rate updated successfully",
+      observation
+    );
+  };
+
+  /**
+   * PATCH /observation/heartrate/:id - partially updates a reading.
+   * Always marks the reading "corrected"; status is not client-settable here.
+   */
+  patchHeartRate = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.patchHeartRate(
+      req.params.id,
+      req.body as PatchHeartRateInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Heart rate patched successfully",
       observation
     );
   };
