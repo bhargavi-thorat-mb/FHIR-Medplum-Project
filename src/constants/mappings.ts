@@ -39,3 +39,67 @@ export const DOCUMENT_TYPE_MAP = {
 } as const;
 
 export type DocumentTypeKey = keyof typeof DOCUMENT_TYPE_MAP;
+
+/**
+ * LOINC code + UCUM unit per vital sign (Observation.code, valueQuantity).
+ *
+ * Unlike the two maps above, nothing here is keyed by a client-supplied value:
+ * the route segment alone selects a vital, so no request body ever names a
+ * code or a unit. Each const is read by exactly one build<Vital>Resource
+ * function and by that vital's search, which is what stops one vital's
+ * endpoint from ever returning another's readings.
+ */
+
+/** Observation.category shared by every vital this API writes */
+export const VITAL_SIGNS_CATEGORY = {
+  code: "vital-signs",
+  display: "Vital Signs",
+} as const;
+
+/** Blood pressure is a panel: a coded parent with two components, no top-level value */
+export const BLOOD_PRESSURE_PANEL = {
+  code: "85354-9",
+  display: "Blood pressure panel",
+} as const;
+
+/** The two readings carried in Observation.component, in this order */
+export const BLOOD_PRESSURE_COMPONENTS = {
+  systolic: {
+    code: "8480-6",
+    display: "Systolic blood pressure",
+    unitCode: "mm[Hg]",
+    unitDisplay: "mmHg",
+  },
+  diastolic: {
+    code: "8462-4",
+    display: "Diastolic blood pressure",
+    unitCode: "mm[Hg]",
+    unitDisplay: "mmHg",
+  },
+} as const;
+
+export type BloodPressureComponentKey = keyof typeof BLOOD_PRESSURE_COMPONENTS;
+
+/** Single-value vital: the reading sits directly on Observation.valueQuantity */
+export const HEART_RATE = {
+  code: "8867-4",
+  display: "Heart rate",
+  unitCode: "/min",
+  unitDisplay: "beats/minute",
+} as const;
+
+/** Single-value vital, degrees Celsius */
+export const BODY_TEMPERATURE = {
+  code: "8310-5",
+  display: "Body temperature",
+  unitCode: "Cel",
+  unitDisplay: "°C",
+} as const;
+
+/** Single-value vital, mass/volume in blood */
+export const BLOOD_GLUCOSE = {
+  code: "2339-0",
+  display: "Glucose [Mass/volume] in Blood",
+  unitCode: "mg/dL",
+  unitDisplay: "mg/dL",
+} as const;

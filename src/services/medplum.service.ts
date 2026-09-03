@@ -15,6 +15,7 @@ import {
   Binary,
   DocumentReference,
   Encounter,
+  Observation,
   Patient,
   Practitioner,
 } from "@medplum/fhirtypes";
@@ -65,6 +66,25 @@ export interface EncounterSearchParams {
 export interface DocumentReferenceSearchParams {
   encounter?: string;
   patient?: string;
+  startDate?: string;
+  endDate?: string;
+  _count?: number;
+  _offset?: number;
+}
+
+/**
+ * FHIR search params accepted by searchObservations.
+ *
+ * `code` is required, not optional: every caller is one vital's endpoint, and
+ * without a code filter /observation/heartrate would happily return
+ * temperatures. Making it mandatory here means the type system enforces the
+ * isolation rather than each caller remembering to.
+ * `startDate`/`endDate` become a repeated `date` param with ge/le prefixes.
+ */
+export interface ObservationSearchParams {
+  code: string;
+  patient?: string;
+  encounter?: string;
   startDate?: string;
   endDate?: string;
   _count?: number;
@@ -414,6 +434,110 @@ export class MedplumService {
     }
 
     return await this.medplum.searchResources("DocumentReference", query);
+  }
+
+  /**
+   * Creates an Observation resource in Medplum.
+   * Generic across every vital - Medplum only ever sees resourceType
+   * "Observation", with the vital identified by the LOINC code already coded
+   * into the resource by the domain layer.
+   * @param observation - An already-built, typed FHIR R4 Observation.
+   * @returns The stored resource, including its Medplum-assigned id.
+   * @throws OperationOutcomeError when subject/encounter references do not resolve.
+   */
+  async createObservation(
+    observation: Observation
+  ): Promise<WithId<Observation>> {
+    await this.login();
+    return await this.medplum.createResource<Observation>(observation);
+  }
+
+  /**
+   * Reads a single Observation resource by id.
+   * Returns whatever vital that id holds - filtering to the caller's vital is
+   * the domain layer's job, since a bare id carries no LOINC code.
+   * @param id - The Medplum-assigned Observation id.
+   * @returns The matching Observation resource.
+   * @throws OperationOutcomeError when the id does not exist (404) or access is denied.
+   */
+  async getObservation(id: string): Promise<WithId<Observation>> {
+    await this.login();
+    return await this.medplum.readResource("Observation", id);
+  }
+
+  /**
+   * Replaces an Observation wholesale.
+   * The resource must already carry its id - updateResource derives the PUT
+   * path from resource.id.
+   * @param observation - The complete replacement resource, including id.
+   * @returns The stored resource at its new version.
+   * @throws OperationOutcomeError when the id does not exist (404).
+   */
+  async updateObservation(
+    observation: WithId<Observation>
+  ): Promise<WithId<Observation>> {
+    await this.login();
+    return await this.medplum.updateResource<Observation>(observation);
+  }
+
+  /**
+   * Applies RFC6902 JSON Patch operations to an Observation.
+   * Operations are built in the domain layer from a flat body, so no caller
+   * outside this service ever hands raw paths to Medplum.
+   * @param id - The Medplum-assigned Observation id.
+   * @param operations - The patch operations to apply, in order.
+   * @returns The stored resource at its new version.
+   * @throws OperationOutcomeError when the id does not exist or a path does not resolve.
+   */
+  async patchObservation(
+    id: string,
+    operations: PatchOperation[]
+  ): Promise<WithId<Observation>> {
+    await this.login();
+    return await this.medplum.patchResource("Observation", id, operations);
+  }
+
+  /**
+   * Searches Observation resources, always scoped to one LOINC code.
+   *
+   * URLSearchParams rather than a Record for the same reason as
+   * searchEncounters and searchDocumentReferences: a date range repeats the
+   * `date` key (date=ge...&date=le...), which a Record cannot express.
+   * @param params - Sanitized search params; `code` is required, omitted keys are not sent.
+   * @returns Observations for the requested page, with `.bundle.total` populated.
+   */
+  async searchObservations(
+    params: ObservationSearchParams
+  ): Promise<ResourceArray<WithId<Observation>>> {
+    await this.login();
+
+    // _total=accurate so the Bundle carries a real total - Medplum omits
+    // Bundle.total entirely unless _total is explicitly requested.
+    const query = new URLSearchParams({ _total: "accurate" });
+
+    // Always sent - this is what keeps one vital's endpoint from returning another's
+    query.set("code", params.code);
+
+    if (params.patient !== undefined) {
+      query.set("patient", params.patient);
+    }
+    if (params.encounter !== undefined) {
+      query.set("encounter", params.encounter);
+    }
+    if (params.startDate !== undefined) {
+      query.append("date", `ge${params.startDate}`);
+    }
+    if (params.endDate !== undefined) {
+      query.append("date", `le${params.endDate}`);
+    }
+    if (params._count !== undefined) {
+      query.set("_count", String(params._count));
+    }
+    if (params._offset !== undefined) {
+      query.set("_offset", String(params._offset));
+    }
+
+    return await this.medplum.searchResources("Observation", query);
   }
 
   /**

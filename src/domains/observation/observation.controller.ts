@@ -1,0 +1,143 @@
+import type { Request, Response } from "express";
+import { Service } from "typedi";
+import { HTTP_STATUS } from "../../constants/http";
+import { sendSuccess } from "../../utils/response";
+import { ObservationService } from "./observation.service";
+import type {
+  CreateBloodPressureInput,
+  PatchBloodPressureInput,
+  UpdateBloodPressureInput,
+} from "./observation.types";
+
+/**
+ * HTTP layer for /observation - unwraps the request, delegates, sends the
+ * envelope. One controller for all four vitals, matching ObservationService.
+ *
+ * Every handler is an arrow-function class property rather than a method, and
+ * that is load-bearing: routes pass these to Express as bare references
+ * (asyncHandler(observationController.createBloodPressure, ...)), which
+ * detaches them from the instance. A regular method would arrive with `this`
+ * undefined and blow up on the first this.observationService access. Arrow
+ * properties are bound to the instance at construction, so they survive being
+ * passed around.
+ *
+ * asyncHandler is deliberately not applied here - it wraps each handler at the
+ * route registration point instead, keeping the failure message next to the
+ * route it describes.
+ */
+@Service()
+export class ObservationController {
+  constructor(private readonly observationService: ObservationService) {}
+
+  /**
+   * POST /observation/bloodpressure - records a blood pressure panel.
+   * The LOINC code and mmHg unit come from constants, never the body.
+   * Body validation runs in validateBody middleware on the route.
+   */
+  createBloodPressure = async (
+    req: Request,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.createBloodPressure(
+      req.body as CreateBloodPressureInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.CREATED,
+      "Blood pressure recorded successfully",
+      observation
+    );
+  };
+
+  /**
+   * GET /observation/bloodpressure - searches blood pressure readings with
+   * optional patient/encounter and startDate/endDate filters plus
+   * _count/_offset pagination. Query validation runs in validateQuery
+   * middleware on the route.
+   *
+   * Scoped to the blood pressure panel code inside the service, so this can
+   * never return another vital. Responds 200 with an empty array when nothing
+   * matches - never 404.
+   */
+  getAllBloodPressures = async (
+    req: Request,
+    res: Response
+  ): Promise<Response> => {
+    const observations = await this.observationService.getAllBloodPressures(
+      req.query
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Blood pressure readings retrieved successfully",
+      observations,
+      {
+        total: observations.bundle.total ?? observations.length, // all matches
+        count: observations.length, // this page
+      }
+    );
+  };
+
+  /**
+   * GET /observation/bloodpressure/:id - reads a single reading by id.
+   * The blank-id guard lives in requireIdParam middleware on the route.
+   */
+  getBloodPressure = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.getBloodPressureById(
+      req.params.id
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Blood pressure retrieved successfully",
+      observation
+    );
+  };
+
+  /**
+   * PUT /observation/bloodpressure/:id - replaces a reading's values.
+   */
+  updateBloodPressure = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.updateBloodPressure(
+      req.params.id,
+      req.body as UpdateBloodPressureInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Blood pressure updated successfully",
+      observation
+    );
+  };
+
+  /**
+   * PATCH /observation/bloodpressure/:id - partially updates a reading.
+   * Always marks the reading "corrected"; status is not client-settable here.
+   */
+  patchBloodPressure = async (
+    req: Request<{ id: string }>,
+    res: Response
+  ): Promise<Response> => {
+    const observation = await this.observationService.patchBloodPressure(
+      req.params.id,
+      req.body as PatchBloodPressureInput
+    );
+
+    return sendSuccess(
+      res,
+      HTTP_STATUS.OK,
+      "Blood pressure patched successfully",
+      observation
+    );
+  };
+}
